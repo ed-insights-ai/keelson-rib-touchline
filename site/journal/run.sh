@@ -19,6 +19,10 @@
 #                       empty writes the changed ones
 #   JOURNAL_NATIONAL    "false" skips the national journals (default true)
 #   JOURNAL_CONCURRENCY conferences asking at once (default 8)
+#   JOURNAL_BUDGET_USD  the run's estimated spend at which gemini.ts asks no
+#                       more (default none). Once reached, the run stops: the
+#                       conferences not written stay stale and the next run
+#                       writes them, and a deferral is not a failure.
 #   JOURNAL_MODEL, JOURNAL_SERVICE_TIER, JOURNAL_THINKING, GEMINI_API_KEY
 #                       passed to the model command, site/journal/gemini.ts
 #
@@ -36,17 +40,26 @@ model=${JOURNAL_MODEL:-gemini-4-neon}
 season=${TOUCHLINE_SEASON:-$(date -u +%Y)}
 export JOURNAL_USAGE_LOG="$usage" TOUCHLINE_SEASON="$season"
 : >>"$usage"
+budget_marker="$usage.budget"
+rm -f "$budget_marker"
+
+# True once gemini.ts has refused to ask past the budget.
+over_budget() {
+  [ -f "$budget_marker" ]
+}
 
 failed=0
 wrote=""
 cd "$ui" || exit 2
 for div in $divisions; do
+  over_budget && break
   home="$homes/$div-soccer"
   if [ ! -d "$home/data" ]; then
     echo "::warning::no data home for $div at $home; its journals were not written"
     continue
   fi
   for gender in $genders; do
+    over_budget && break
     export TOUCHLINE_NCAA_DIVISION="$div" TOUCHLINE_GENDER="$gender" TOUCHLINE_DATA_DIR="$home"
     export JOURNAL_SCOPE="$div $gender"
     if ! line=$(bun "$here/stale.ts" --only "${JOURNAL_ONLY:-}"); then
@@ -62,17 +75,23 @@ for div in $divisions; do
     echo "→ $div $gender: $keys"
     if ! bun run journal run --conference "$keys" --write \
       --command "$here/gemini.ts" --model "$model" --concurrency "${JOURNAL_CONCURRENCY:-8}"; then
-      failed=1
+      # A conference refused by the budget is deferred, not failed; one that
+      # failed for another reason in the same batch is still in the log above.
+      over_budget || failed=1
     fi
     wrote="$wrote $div-$gender"
+    over_budget && break
     if [ "${JOURNAL_NATIONAL:-true}" != false ]; then
       echo "→ $div $gender: national"
       if ! bun run journal run --national --write --command "$here/gemini.ts" --model "$model"; then
-        failed=1
+        over_budget || failed=1
       fi
     fi
   done
 done
 
 echo "journal builds written:${wrote:- none}"
+if over_budget; then
+  echo "::warning title=Journal budget::$(cat "$budget_marker") The conferences not written stay stale and the next run writes them."
+fi
 exit "$failed"

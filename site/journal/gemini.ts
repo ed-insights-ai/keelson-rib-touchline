@@ -3,8 +3,15 @@
 // runs it with --command): reads the prompt on stdin, writes the reply on
 // stdout, takes the same `-p [--model <id>]` argv as `claude -p`.
 //
-// Each call appends one line of token use and estimated cost to the file named
-// by JOURNAL_USAGE_LOG (site/journal/usage.ts sums them). Environment:
+// Each attempt, answered or not, appends one line to the file named by
+// JOURNAL_USAGE_LOG (site/journal/usage.ts sums them): its outcome, the tier
+// Google says served it, its tokens and its estimated cost. An answer is priced
+// at the tier the reply reports, or at the tier asked for when the reply
+// reports none (marked tier_reported false). An attempt that timed out may
+// still be billed, so it is charged a reserve. Before every attempt the log's
+// total is held against JOURNAL_BUDGET_USD: at or over it, nothing is asked,
+// `<log>.budget` is written and the command exits 3, and run.sh leaves the
+// remaining conferences stale for the next run. Environment:
 //   GEMINI_API_KEY             required
 //   JOURNAL_MODEL              when --model is absent (default gemini-4-neon)
 //   JOURNAL_SERVICE_TIER       flex (default) or standard
@@ -12,9 +19,17 @@
 //   JOURNAL_FALLBACK_STANDARD  "true": once Flex has refused every retry, ask
 //                              Standard once rather than fail (default true)
 //   JOURNAL_SCOPE              a label for the usage line (the build)
+//   JOURNAL_BUDGET_USD         the run's estimated spend at which no more is
+//                              asked (default none; needs JOURNAL_USAGE_LOG)
+//   JOURNAL_TIMEOUT_RESERVE_USD charged per timed-out attempt (default 0.75)
+//   JOURNAL_SERVER_TIMEOUT     seconds Google may spend on one answer (default
+//                              2400: Flex queues, and the old 15-minute abort
+//                              re-asked calls Google still billed; sent as
+//                              X-Server-Timeout); the client waits 120s more
+//   JOURNAL_RETRY_WAITS        seconds between attempts (default 10,30,90,180)
 //   GEMINI_API_BASE            the API root, for tests
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export type Tier = "flex" | "standard";
 
@@ -94,41 +109,193 @@ export function modelFrom(argv: readonly string[], fallback: string): string {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-interface Asked {
-  reply: Reply;
-  tier: Tier;
-  attempts: number;
+/** The tier the reply says served it: usageMetadata.serviceTier (the API
+ *  reference) or trafficType (Vertex's spelling), if Google sent either. */
+export function servedTier(reply: Reply): { tier: Tier | null; raw: string | null } {
+  const u = (reply.usageMetadata ?? {}) as Record<string, unknown>;
+  const v = u.serviceTier ?? u.trafficType;
+  if (typeof v !== "string" || !v.trim()) return { tier: null, raw: null };
+  const raw = v.trim();
+  if (/flex/i.test(raw)) return { tier: "flex", raw };
+  if (/standard|on_demand|default/i.test(raw)) return { tier: "standard", raw };
+  return { tier: null, raw };
 }
 
-async function ask(prompt: string, model: string, tier: Tier, thinking: string): Promise<Asked> {
+export interface Attempt {
+  at: string;
+  scope: string;
+  model: string;
+  /** The tier this attempt asked for. */
+  asked: Tier;
+  /** The tier the reply reported, else the tier asked for (see tier_reported). */
+  tier: Tier;
+  tier_reported: boolean;
+  /** What the reply's usageMetadata said, verbatim, when it said anything. */
+  served_as: string | null;
+  thinking: string;
+  attempt: number;
+  /** ok, http (see code), timeout or network. */
+  status: "ok" | "http" | "timeout" | "network";
+  code: number | null;
+  ms: number;
+  finish: string | null;
+  prompt: number;
+  cached: number;
+  output: number;
+  thoughts: number;
+  cost_usd: number | null;
+  /** "reserve" when cost_usd is a timed-out attempt's assumed charge. */
+  cost_kind: "estimate" | "reserve" | "none";
+}
+
+/** The estimated spend so far in a usage log: every line's cost_usd. */
+export function spentIn(path: string): number {
+  if (!existsSync(path)) return 0;
+  let total = 0;
+  for (const l of readFileSync(path, "utf8").split("\n")) {
+    if (!l.trim()) continue;
+    try {
+      const c = (JSON.parse(l) as { cost_usd?: unknown }).cost_usd;
+      if (typeof c === "number" && Number.isFinite(c)) total += c;
+    } catch {
+      // a torn line from a concurrent writer: count what can be read
+    }
+  }
+  return total;
+}
+
+export const budgetFrom = (raw: string | undefined): number | null => {
+  const n = Number(raw?.trim());
+  return raw?.trim() && Number.isFinite(n) && n > 0 ? n : null;
+};
+
+export class BudgetReached extends Error {}
+
+/** Timed-out attempts are asked again once at most: Google may have billed them. */
+const TIMEOUT_TRIES = 2;
+
+interface Asked {
+  reply: Reply;
+}
+
+interface Ctx {
+  model: string;
+  tier: Tier;
+  thinking: string;
+  scope: string;
+  log: string | undefined;
+  budget: number | null;
+  reserve: number;
+}
+
+function record(ctx: Ctx, a: Attempt): void {
+  if (ctx.log) appendFileSync(ctx.log, `${JSON.stringify(a)}\n`);
+}
+
+function holdBudget(ctx: Ctx): void {
+  if (!ctx.log || ctx.budget === null) return;
+  const spent = spentIn(ctx.log);
+  if (spent < ctx.budget) return;
+  const why = `journal budget reached: est. $${spent.toFixed(2)} of $${ctx.budget.toFixed(2)}; nothing more is asked this run`;
+  writeFileSync(`${ctx.log}.budget`, `${why}\n`);
+  throw new BudgetReached(why);
+}
+
+async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw new Error("GEMINI_API_KEY is not set");
   const base = process.env.GEMINI_API_BASE ?? "https://generativelanguage.googleapis.com";
-  const url = `${base}/v1beta/models/${model}:generateContent`;
+  const url = `${base}/v1beta/models/${ctx.model}:generateContent`;
   const waits = (process.env.JOURNAL_RETRY_WAITS ?? "10,30,90,180").split(",").map(Number);
   const fallback = (process.env.JOURNAL_FALLBACK_STANDARD ?? "true") === "true";
+  const serverTimeout = Number(process.env.JOURNAL_SERVER_TIMEOUT) || 2400;
+  const clientTimeout =
+    Number(process.env.JOURNAL_CLIENT_TIMEOUT_MS) || (serverTimeout + 120) * 1000;
   let attempts = 0;
+  let timeouts = 0;
   let last = "";
-  const tiers: Tier[] = tier === "flex" && fallback ? ["flex", "standard"] : [tier];
+  const tiers: Tier[] = ctx.tier === "flex" && fallback ? ["flex", "standard"] : [ctx.tier];
   for (const t of tiers) {
-    const tries = t === tier ? waits.length + 1 : 1;
+    const tries = t === ctx.tier ? waits.length + 1 : 1;
     for (let n = 0; n < tries; n++) {
       if (n > 0) await sleep((waits[n - 1] ?? 60) * 1000);
+      holdBudget(ctx);
       attempts++;
+      const started = performance.now();
+      const row: Omit<Attempt, "status" | "code" | "ms"> = {
+        at: new Date().toISOString(),
+        scope: ctx.scope,
+        model: ctx.model,
+        asked: t,
+        tier: t,
+        tier_reported: false,
+        served_as: null,
+        thinking: ctx.thinking,
+        attempt: attempts,
+        finish: null,
+        prompt: 0,
+        cached: 0,
+        output: 0,
+        thoughts: 0,
+        cost_usd: 0,
+        cost_kind: "none",
+      };
+      const ms = () => Math.round(performance.now() - started);
       let res: Response;
       try {
         res = await fetch(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-          body: JSON.stringify(requestBody(prompt, t, thinking)),
-          signal: AbortSignal.timeout(15 * 60 * 1000),
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+            "X-Server-Timeout": String(serverTimeout),
+          },
+          body: JSON.stringify(requestBody(prompt, t, ctx.thinking)),
+          signal: AbortSignal.timeout(clientTimeout),
         });
       } catch (err) {
-        last = `request failed: ${(err as Error).message}`;
+        const e = err as Error;
+        const timedOut = e.name === "TimeoutError" || e.name === "AbortError";
+        last = timedOut ? `timed out after ${ms()} ms` : `request failed: ${e.message}`;
+        record(ctx, {
+          ...row,
+          status: timedOut ? "timeout" : "network",
+          code: null,
+          ms: ms(),
+          ...(timedOut ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {}),
+        });
+        if (timedOut && ++timeouts >= TIMEOUT_TRIES) throw new Error(last);
         continue;
       }
-      if (res.ok) return { reply: (await res.json()) as Reply, tier: t, attempts };
+      if (res.ok) {
+        const reply = (await res.json()) as Reply;
+        const usage = usageOf(reply);
+        const served = servedTier(reply);
+        const priced = served.tier ?? t;
+        const cost = costOf(ctx.model, priced, usage);
+        record(ctx, {
+          ...row,
+          tier: priced,
+          tier_reported: served.tier !== null,
+          served_as: served.raw,
+          status: "ok",
+          code: res.status,
+          ms: ms(),
+          finish: reply.candidates?.[0]?.finishReason ?? null,
+          ...usage,
+          cost_usd: cost,
+          cost_kind: cost === null ? "none" : "estimate",
+        });
+        if (served.raw !== null && served.tier !== t) {
+          process.stderr.write(`asked ${t}, the reply says it was served as ${served.raw}\n`);
+        }
+        return { reply };
+      }
       last = `HTTP ${res.status}: ${(await res.text()).slice(0, 400)}`;
+      // A 504 may mean Google worked until its deadline; it is not known to be free.
+      const reserve =
+        res.status === 504 ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {};
+      record(ctx, { ...row, status: "http", code: res.status, ms: ms(), ...reserve });
       if (!retryable(res.status)) throw new Error(last);
     }
     if (t === "flex" && tiers.length > 1) {
@@ -139,30 +306,24 @@ async function ask(prompt: string, model: string, tier: Tier, thinking: string):
 }
 
 async function main(): Promise<number> {
-  const model = modelFrom(process.argv.slice(2), process.env.JOURNAL_MODEL || "gemini-4-neon");
-  const tier: Tier = process.env.JOURNAL_SERVICE_TIER === "standard" ? "standard" : "flex";
-  const thinking = process.env.JOURNAL_THINKING || "medium";
+  const ctx: Ctx = {
+    model: modelFrom(process.argv.slice(2), process.env.JOURNAL_MODEL || "gemini-4-neon"),
+    tier: process.env.JOURNAL_SERVICE_TIER === "standard" ? "standard" : "flex",
+    thinking: process.env.JOURNAL_THINKING || "medium",
+    scope: process.env.JOURNAL_SCOPE ?? "",
+    log: process.env.JOURNAL_USAGE_LOG || undefined,
+    budget: budgetFrom(process.env.JOURNAL_BUDGET_USD),
+    reserve: Number(process.env.JOURNAL_TIMEOUT_RESERVE_USD ?? "0.75") || 0,
+  };
   const prompt = await Bun.stdin.text();
-  const started = performance.now();
-  const asked = await ask(prompt, model, tier, thinking);
-  const usage = usageOf(asked.reply);
-  const text = replyText(asked.reply);
-  const log = process.env.JOURNAL_USAGE_LOG;
-  if (log) {
-    const line = {
-      at: new Date().toISOString(),
-      scope: process.env.JOURNAL_SCOPE ?? "",
-      model,
-      tier: asked.tier,
-      thinking,
-      attempts: asked.attempts,
-      ms: Math.round(performance.now() - started),
-      finish: asked.reply.candidates?.[0]?.finishReason ?? null,
-      ...usage,
-      cost_usd: costOf(model, asked.tier, usage),
-    };
-    appendFileSync(log, `${JSON.stringify(line)}\n`);
+  let asked: Asked;
+  try {
+    asked = await ask(prompt, ctx);
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`);
+    return err instanceof BudgetReached ? 3 : 1;
   }
+  const text = replyText(asked.reply);
   if (!text.trim()) {
     process.stderr.write(
       `the model returned no text (finish ${asked.reply.candidates?.[0]?.finishReason ?? "none"})\n`,
