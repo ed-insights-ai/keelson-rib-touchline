@@ -53,7 +53,7 @@ over_budget() {
 
 # Run touchline-ui's journal CLI, its output shown and kept in $out. When it
 # fails, the failure counts unless every failed row of its timing table is a
-# budget refusal (gemini.ts exits 3 with "journal budget reached"); a schema
+# budget refusal (gemini.ts exits 3, which the CLI prints as "exited 3:"); a schema
 # rejection or any other failure in the same batch keeps the run red.
 out=$(mktemp)
 journal() {
@@ -63,8 +63,8 @@ journal() {
   rm -f "$rc_file"
   [ "$rc" = 0 ] && return 0
   rows=$(grep -E 'wall +[0-9.]+s +(exit [0-9]+|FAILED: )' "$out" || true)
-  deferred=$(printf '%s\n' "$rows" | grep -c 'journal budget reached' || true)
-  other=$(printf '%s\n' "$rows" | grep -v 'journal budget reached' | grep -c . || true)
+  deferred=$(printf '%s\n' "$rows" | grep -c 'exited 3:' || true)
+  other=$(printf '%s\n' "$rows" | grep -v 'exited 3:' | grep -c . || true)
   if over_budget && [ "$deferred" -gt 0 ] && [ "$other" -eq 0 ]; then
     return 0
   fi
