@@ -4717,10 +4717,10 @@
       "name": "Centenary (La.)",
       "nickname": "Cyclones",
       "abbreviation": "CL",
-      "city": "Hackettstown, N.J.",
+      "city": "Shreveport, La.",
       "point": {
-        "lat": 40.8537,
-        "lon": -74.8249
+        "lat": 32.4669,
+        "lon": -93.7922
       },
       "provenance": {
         "nickname": {
@@ -4740,9 +4740,9 @@
         "point": {
           "source": "U.S. Census Bureau, 2023 Gazetteer Files (Places, national)",
           "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2023_Gazetteer/2023_Gaz_place_national.zip",
-          "geoid": "3428710",
-          "name": "Hackettstown town",
-          "state": "NJ",
+          "geoid": "2270000",
+          "name": "Shreveport city",
+          "state": "LA",
           "accessed": "2023-09-26"
         }
       }
