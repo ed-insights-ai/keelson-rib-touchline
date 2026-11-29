@@ -348,7 +348,8 @@ def settle_home(
         if isinstance(document, dict) and isinstance(document.get("fixtures"), list):
             cells[(parts[0], parts[1])][path.name] = document
     settled: list[Settled] = []
-    folds: dict[str, dict[str, str]] = {}  # file -> dropped row id -> kept row id
+    # file -> dropped row id -> (kept row id, the dropped row's home)
+    folds: dict[str, dict[str, tuple[str, str]]] = {}
     for documents in cells.values():
         changed: set[str] = set()
         for _ in range(len(documents) + 1):
@@ -384,7 +385,11 @@ def settle_home(
                 )
                 temporary.replace(path)
                 if folds.get(name):
-                    _move_matches(fixtures_dir.parent / "matches" / name, folds[name])
+                    _move_matches(
+                        fixtures_dir.parent / "matches" / name,
+                        folds[name],
+                        documents[name]["fixtures"],
+                    )
     return settled
 
 
@@ -392,10 +397,10 @@ Fold = Callable[[list[dict[str, object]]], tuple[list[dict[str, object]], int]]
 
 
 def _fold(
-    document: dict[str, object], fold: Fold, dropped: dict[str, str]
+    document: dict[str, object], fold: Fold, dropped: dict[str, tuple[str, str]]
 ) -> list[Folded]:
     """Fold ``document``'s rows that now name one match twice; record each
-    dropped row's id against the kept row's in ``dropped``."""
+    dropped row's id against the kept row's id and the dropped row's home."""
     before = list(document["fixtures"])  # type: ignore[arg-type]
     after, duplicates = fold(before)
     if not duplicates:
@@ -408,13 +413,23 @@ def _fold(
         if row_id in kept_ids:
             continue
         survivor = kept[_pair_key(row)]
-        dropped[row_id] = survivor
+        dropped[row_id] = (survivor, str(row.get("home")))
         lines.append(Folded(row_id, survivor, str(row.get("date"))))
     document["fixtures"] = after
     return lines
 
 
-def _move_matches(path: Path, dropped: Mapping[str, str]) -> None:
+def _move_matches(
+    path: Path,
+    dropped: Mapping[str, tuple[str, str]],
+    fixtures: Sequence[Mapping[str, object]],
+) -> None:
+    """Carry the dropped rows' box scores and gaps onto the kept rows.
+
+    A box score moves only to a kept row that has none, with ``home_index``
+    flipped when the kept row names the other side home (the readers map
+    the index through the row: ``digest._team_slugs``). A dropped row's
+    gap goes with it, and a kept row with a box score has no gap."""
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -422,12 +437,24 @@ def _move_matches(path: Path, dropped: Mapping[str, str]) -> None:
     matches = document.get("matches") if isinstance(document, dict) else None
     if not isinstance(matches, dict):
         return
-    for gone, survivor in dropped.items():
-        record = matches.pop(gone, None)
+    missing = document.get("missing")
+    missing = missing if isinstance(missing, dict) else None
+    homes = {str(row.get("id")): str(row.get("home")) for row in fixtures}
+    for gone, (survivor, home) in dropped.items():
         while survivor in dropped:  # a kept row folded again later
-            survivor = dropped[survivor]
+            survivor = dropped[survivor][0]
+        record = matches.pop(gone, None)
+        reason = missing.pop(gone, None) if missing is not None else None
         if record is not None and survivor not in matches:
+            if home != homes.get(survivor) and isinstance(record, dict):
+                record = dict(record)
+                record["home_index"] = 1 - int(record.get("home_index") or 0)
             matches[survivor] = record
+        if missing is not None:
+            if survivor in matches:
+                missing.pop(survivor, None)
+            elif reason is not None:
+                missing.setdefault(survivor, reason)
     temporary = path.with_name(f".{path.name}.settle.tmp")
     temporary.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)

@@ -402,3 +402,62 @@ def test_settle_home_with_the_fold_joins_a_same_file_double_and_its_box_score(
     box = json.loads((matches / "2024-women-gac.json").read_text())["matches"]
     assert list(box) == [kept] and box[kept] == {"n": 1}
     assert settle_home(fixtures, fold=_dedupe_fixtures) == []
+
+
+def test_a_folded_box_score_follows_the_kept_rows_orientation_and_gaps_follow(
+    tmp_path: Path,
+) -> None:
+    # Each page lists itself home (a neutral site). The dedupe keeps the
+    # member's row, so the moved box's home_index must name the same team
+    # through the kept row, and the kept row's gap closes.
+    from scripts.collect_board import _dedupe_fixtures
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    matches = tmp_path / "data" / "matches"
+    fixtures.mkdir(parents=True)
+    matches.mkdir()
+    gac = _doc(
+        ["harding", "oklahoma-baptist"],
+        [
+            _row(
+                "harding", 1, "2024-10-12", "harding", "okla-baptist", 4, 1, venue="x"
+            ),
+            _row(
+                "oklahoma-baptist",
+                2,
+                "2024-10-12",
+                "oklahoma-baptist",
+                "harding",
+                1,
+                4,
+                venue="x",
+                time="19:00",
+            ),
+        ],
+    )
+    _write(fixtures, "2024-women-gac.json", gac)
+    box = {
+        "teams": [
+            {"name": "Harding", "score": 4},
+            {"name": "Oklahoma Baptist", "score": 1},
+        ],
+        "home_index": 0,
+    }
+    _write(
+        matches,
+        "2024-women-gac.json",
+        {
+            "matches": {"sidearm:harding:1": box},
+            "missing": {"sidearm:oklahoma-baptist:2": "no box-score link"},
+        },
+    )
+
+    settle_home(fixtures, fold=_dedupe_fixtures)
+    rows = json.loads((fixtures / "2024-women-gac.json").read_text())["fixtures"]
+    assert [row["id"] for row in rows] == ["sidearm:oklahoma-baptist:2"]
+    document = json.loads((matches / "2024-women-gac.json").read_text())
+    moved = document["matches"]["sidearm:oklahoma-baptist:2"]
+    home = moved["teams"][moved["home_index"]]["name"]
+    assert home == "Oklahoma Baptist" and rows[0]["home"] == "oklahoma-baptist"
+    assert document["missing"] == {}
