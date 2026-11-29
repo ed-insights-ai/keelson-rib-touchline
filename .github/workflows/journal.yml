@@ -9,7 +9,8 @@ name: Journal
 #   3. per build, write only the conferences collected since their journal,
 #      then that build's national journal (site/journal/run.sh); the
 #      validator drops every claim the data cannot back
-#   4. sum the token use and estimated cost into the run summary
+#   4. sum the token use and estimated cost into the run summary and log,
+#      stopping early at the run's budget (TOUCHLINE_JOURNAL_BUDGET, $5)
 #   5. commit the journals to touchline-ui main, or, with commit off (a
 #      trial), keep them as this run's artifact for review
 #
@@ -91,6 +92,8 @@ jobs:
       JOURNAL_THINKING: ${{ inputs.thinking || vars.TOUCHLINE_JOURNAL_THINKING || 'medium' }}
       JOURNAL_MODEL: ${{ vars.TOUCHLINE_JOURNAL_MODEL || 'gemini-4-neon' }}
       JOURNAL_SERVICE_TIER: ${{ vars.TOUCHLINE_JOURNAL_TIER || 'flex' }}
+      # The run's estimated spend at which no more is asked; the rest waits a day.
+      JOURNAL_BUDGET_USD: ${{ vars.TOUCHLINE_JOURNAL_BUDGET || '5' }}
       COMMIT: ${{ inputs.commit && 'true' || 'false' }}
     steps:
       - name: Main only, with a key
@@ -182,8 +185,8 @@ jobs:
           {
             echo "### Journal (${JOURNAL_MODEL}, ${JOURNAL_SERVICE_TIER}, thinking ${JOURNAL_THINKING})"
             echo
-            bun rib/site/journal/usage.ts usage.jsonl
-          } >> "$GITHUB_STEP_SUMMARY"
+            bun rib/site/journal/usage.ts usage.jsonl 2>/dev/null
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           total=$(bun rib/site/journal/usage.ts usage.jsonl 2>&1 >/dev/null)
           echo "::notice title=Journal cost::$total"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0

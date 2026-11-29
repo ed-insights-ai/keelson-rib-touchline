@@ -2,18 +2,21 @@
 // cost summary behind the cloud journal (.github/workflows/journal.yml).
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  budgetFrom,
   costOf,
   modelFrom,
   replyText,
   requestBody,
   retryable,
+  servedTier,
+  spentIn,
   usageOf,
 } from "../site/journal/gemini.ts";
-import { onlyKeys, sameMoment, staleKeys } from "../site/journal/stale.ts";
+import { nationalOwed, onlyKeys, sameMoment, staleKeys } from "../site/journal/stale.ts";
 import { type Call, markdown, summarize } from "../site/journal/usage.ts";
 
 const GEMINI = join(import.meta.dir, "..", "site", "journal", "gemini.ts");
@@ -58,6 +61,40 @@ describe("gemini.ts", () => {
     expect(modelFrom(["-p", "--model", " "], "fallback")).toBe("fallback");
   });
 
+  test("the served tier is read from the reply, never assumed", () => {
+    expect(servedTier({ usageMetadata: { serviceTier: "flex" } as never })).toEqual({
+      tier: "flex",
+      raw: "flex",
+    });
+    expect(servedTier({ usageMetadata: { trafficType: "ON_DEMAND_FLEX" } as never }).tier).toBe(
+      "flex",
+    );
+    expect(servedTier({ usageMetadata: { serviceTier: "STANDARD" } as never }).tier).toBe(
+      "standard",
+    );
+    expect(servedTier({ usageMetadata: { serviceTier: "priority" } as never })).toEqual({
+      tier: null,
+      raw: "priority",
+    });
+    expect(servedTier({ usageMetadata: {} })).toEqual({ tier: null, raw: null });
+  });
+
+  test("the spend so far sums every line's cost, reserves included", () => {
+    const dir = mkdtempSync(join(tmpdir(), "journal-spent-"));
+    const log = join(dir, "usage.jsonl");
+    writeFileSync(
+      log,
+      '{"cost_usd":1.25}\n{"cost_usd":0.75,"cost_kind":"reserve"}\n{"cost_usd":null}\n{"cost',
+    );
+    expect(spentIn(log)).toBeCloseTo(2, 10);
+    expect(spentIn(join(dir, "none.jsonl"))).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+    expect(budgetFrom("5")).toBe(5);
+    expect(budgetFrom("")).toBeNull();
+    expect(budgetFrom("0")).toBeNull();
+    expect(budgetFrom(undefined)).toBeNull();
+  });
+
   test("capacity and rate answers are retried, a bad request is not", () => {
     expect([429, 500, 503, 504].every(retryable)).toBe(true);
     expect([400, 401, 403, 404].some(retryable)).toBe(false);
@@ -67,15 +104,23 @@ describe("gemini.ts", () => {
 describe("gemini.ts as the journal's model command", () => {
   let server: ReturnType<typeof Bun.serve>;
   let calls = 0;
+  let mode: "capacity-then-answer" | "hang" | "gateway" = "capacity-then-answer";
   const dir = mkdtempSync(join(tmpdir(), "journal-gemini-"));
   const seen: Record<string, unknown>[] = [];
+  const headers: Headers[] = [];
 
   beforeAll(() => {
     server = Bun.serve({
       port: 0,
       async fetch(req) {
         calls++;
+        headers.push(req.headers);
         seen.push((await req.json()) as Record<string, unknown>);
+        if (mode === "hang") {
+          await Bun.sleep(2000);
+          return new Response("late", { status: 500 });
+        }
+        if (mode === "gateway") return new Response("deadline", { status: 504 });
         if (calls === 1) return new Response("at capacity", { status: 503 });
         return Response.json({
           candidates: [
@@ -84,7 +129,12 @@ describe("gemini.ts as the journal's model command", () => {
               finishReason: "STOP",
             },
           ],
-          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 4, thoughtsTokenCount: 6 },
+          usageMetadata: {
+            promptTokenCount: 10,
+            candidatesTokenCount: 4,
+            thoughtsTokenCount: 6,
+            serviceTier: "flex",
+          },
         });
       },
     });
@@ -95,8 +145,7 @@ describe("gemini.ts as the journal's model command", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test("reads stdin, retries a 503, prints the answer and logs the call", async () => {
-    const log = join(dir, "usage.jsonl");
+  const run = (log: string, env: Record<string, string> = {}) => {
     const child = Bun.spawn([GEMINI, "-p", "--model", "gemini-4-neon"], {
       stdin: new Blob(["write the journal"]),
       stdout: "pipe",
@@ -108,23 +157,113 @@ describe("gemini.ts as the journal's model command", () => {
         JOURNAL_RETRY_WAITS: "0",
         JOURNAL_USAGE_LOG: log,
         JOURNAL_SCOPE: "d2 men",
+        ...env,
       },
     });
-    const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    return Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+  };
+  const lines = (log: string) =>
+    readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+
+  test("reads stdin, logs the refused attempt and the answer, priced at the reported tier", async () => {
+    calls = 0;
+    mode = "capacity-then-answer";
+    const log = join(dir, "usage.jsonl");
+    const [out, , code] = await run(log);
     expect(code).toBe(0);
     expect(out).toBe('{"ok":true}');
     expect(seen[0]?.service_tier).toBe("flex");
-    const line = JSON.parse(readFileSync(log, "utf8").trim());
-    expect(line).toMatchObject({
+    expect(headers[0]?.get("x-server-timeout")).toBe("2400");
+    const [refused, answered] = lines(log);
+    expect(refused).toMatchObject({ status: "http", code: 503, attempt: 1, cost_usd: 0 });
+    expect(answered).toMatchObject({
       scope: "d2 men",
       model: "gemini-4-neon",
+      status: "ok",
+      asked: "flex",
       tier: "flex",
-      attempts: 2,
+      tier_reported: true,
+      served_as: "flex",
+      attempt: 2,
       prompt: 10,
       output: 4,
       thoughts: 6,
+      cost_kind: "estimate",
     });
-    expect(line.cost_usd).toBeCloseTo((10 * 1.5 + 10 * 7.5) / 1e6, 12);
+    expect(answered.cost_usd).toBeCloseTo((10 * 1.5 + 10 * 7.5) / 1e6, 12);
+  });
+
+  test("at the budget nothing is asked, a marker is left and it exits 3", async () => {
+    const log = join(dir, "spent.jsonl");
+    writeFileSync(log, '{"scope":"d1 men","cost_usd":5.1}\n');
+    const before = calls;
+    const [, err, code] = await run(log, { JOURNAL_BUDGET_USD: "5" });
+    expect(code).toBe(3);
+    expect(calls).toBe(before);
+    expect(err).toContain("journal budget reached");
+    expect(existsSync(`${log}.budget`)).toBe(true);
+    expect(existsSync(`${log}.failed`)).toBe(false);
+  });
+
+  test("a timed-out attempt is logged at the reserve and asked again once", async () => {
+    mode = "hang";
+    const log = join(dir, "timeout.jsonl");
+    const before = calls;
+    const [, err, code] = await run(log, {
+      JOURNAL_CLIENT_TIMEOUT_MS: "200",
+      JOURNAL_FALLBACK_STANDARD: "false",
+      JOURNAL_TIMEOUT_RESERVE_USD: "0.75",
+    });
+    expect(code).toBe(1);
+    expect(err).toContain("timed out");
+    expect(calls - before).toBe(2);
+    const got = lines(log);
+    expect(got.map((l) => l.status)).toEqual(["timeout", "timeout"]);
+    expect(got.every((l) => l.cost_kind === "reserve" && l.cost_usd === 0.75)).toBe(true);
+    expect(spentIn(log)).toBeCloseTo(1.5, 10);
+    expect(readFileSync(`${log}.failed`, "utf8")).toContain("d2 men: timed out");
+  });
+
+  test("a budget with an unpriced model is refused before anything is asked", async () => {
+    const log = join(dir, "unpriced.jsonl");
+    const before = calls;
+    const child = Bun.spawn([GEMINI, "-p", "--model", "gemini-unpriced"], {
+      stdin: new Blob(["x"]),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        GEMINI_API_KEY: "test-key",
+        GEMINI_API_BASE: server.url.origin,
+        JOURNAL_USAGE_LOG: log,
+        JOURNAL_BUDGET_USD: "5",
+      },
+    });
+    const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    expect(code).toBe(1);
+    expect(err).toContain("no price on file");
+    expect(calls).toBe(before);
+  });
+
+  test("a 504 is held like a timeout: reserved and asked again once", async () => {
+    mode = "gateway";
+    const log = join(dir, "gateway.jsonl");
+    const before = calls;
+    const [, err, code] = await run(log);
+    expect(code).toBe(1);
+    expect(err).toContain("HTTP 504");
+    expect(calls - before).toBe(2);
+    expect(lines(log).map((l) => [l.code, l.cost_kind])).toEqual([
+      [504, "reserve"],
+      [504, "reserve"],
+    ]);
   });
 });
 
@@ -149,6 +288,26 @@ describe("stale.ts", () => {
       { key: "nsic", file: "journal-2026-men-nsic.json", collectedAt: "2026-11-24T14:30:00Z" },
     ];
     expect(staleKeys(seasons, dir)).toEqual(["psac", "cc", "nsic"]);
+  });
+
+  test("the national journal is owed when a conference journal is newer, or it is missing", () => {
+    const d = mkdtempSync(join(tmpdir(), "journal-national-"));
+    const seasons = ["gac", "psac"].map((key) => ({
+      key,
+      file: `journal-2026-men-${key}.json`,
+      collectedAt: "",
+    }));
+    const put = (name: string, at: string) =>
+      writeFileSync(join(d, name), JSON.stringify({ generated_at: at }));
+    const national = "journal-2026-men-national.json";
+    expect(nationalOwed(seasons, d, national)).toBe(false);
+    put("journal-2026-men-gac.json", "2026-11-26T15:00:00+00:00");
+    expect(nationalOwed(seasons, d, national)).toBe(true);
+    put(national, "2026-11-26T15:00:00Z");
+    expect(nationalOwed(seasons, d, national)).toBe(false);
+    put("journal-2026-men-psac.json", "2026-11-27T15:00:00+00:00");
+    expect(nationalOwed(seasons, d, national)).toBe(true);
+    rmSync(d, { recursive: true, force: true });
   });
 
   test("the same instant spelled two ways is the same collect", () => {
@@ -177,7 +336,7 @@ describe("usage.ts", () => {
     ...over,
   });
 
-  test("sums per build and in total, and names retries and fallbacks", () => {
+  test("old lines: sums per build and in total, and names retries and fallbacks", () => {
     const calls = [
       call("d2 men"),
       call("d2 men", { attempts: 3 }),
@@ -189,11 +348,34 @@ describe("usage.ts", () => {
       ["d1 women", 1],
     ]);
     expect(total.cost).toBeCloseTo(0.04, 10);
-    expect(total.retries).toBe(2);
+    expect(total.unanswered).toBe(2);
     const md = markdown(calls);
-    expect(md).toContain("| **total** | 3 | 3,000 | 0 | 300 | 600 | **$0.04** |");
-    expect(md).toContain("2 retried request(s).");
-    expect(md).toContain("1 call(s) fell back to the Standard tier.");
+    expect(md).toContain("| **total** | 3 | 5 | 3,000 | 0 | 300 | 600 | **$0.04** |");
+    expect(md).toContain("2 request(s) got no answer.");
+    expect(md).toContain("1 call(s) were answered on the Standard tier.");
+  });
+
+  test("new lines count every request; reserves and unreported tiers are named", () => {
+    const calls = [
+      call("d3 men", { status: "http", code: 503, cost_usd: 0, prompt: 0, output: 0, thoughts: 0 }),
+      call("d3 men", {
+        status: "timeout",
+        cost_usd: 0.75,
+        cost_kind: "reserve",
+        prompt: 0,
+        output: 0,
+        thoughts: 0,
+      }),
+      call("d3 men", { status: "ok", tier_reported: false, cost_usd: 0.1 }),
+    ];
+    const { total } = summarize(calls);
+    expect([total.calls, total.attempts, total.unanswered, total.timeouts]).toEqual([1, 3, 2, 1]);
+    expect(total.cost).toBeCloseTo(0.85, 10);
+    const md = markdown(calls, 5);
+    expect(md).toContain("| **total** | 1 | 3 |");
+    expect(md).toContain("Budget for this run: $5.00.");
+    expect(md).toContain("$0.75 of the cost is reserved");
+    expect(md).toContain("1 answer(s) did not say which tier served them");
   });
 
   test("a run with no calls says so", () => {
