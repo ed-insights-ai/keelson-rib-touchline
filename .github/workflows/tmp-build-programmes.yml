@@ -1,0 +1,28 @@
+# Temporary (Daniel approved Nov 29 2026): runs build-programmes with the full
+# Census Gazetteer, which the cloud session cannot download, and commits the
+# result to this branch. Removed before PR 202 merges.
+name: tmp build-programmes
+on:
+  push:
+    branches: [claude/project-thread-yiksua]
+    paths: [.github/workflows/tmp-build-programmes.yml]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - name: Rebuild the programmes reference
+        working-directory: pipeline
+        run: uv run build-programmes
+      - name: Commit the result, removing this workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/workflows/tmp-build-programmes.yml
+          git add -A pipeline
+          git commit -m "build-programmes: Centenary LA in Shreveport, La."
+          git push origin HEAD:claude/project-thread-yiksua
