@@ -234,3 +234,123 @@ def test_a_conference_twin_needs_the_same_score_and_one_candidate() -> None:
     members = {"benedictine", "concordia-wisconsin", "concordia-chicago"}
     assert repoint_by_twins(rows, members, _index()) == []
     assert rows[0]["away"] == "concordia"
+
+
+def _write(fixtures: Path, name: str, document: dict) -> None:
+    (fixtures / name).write_text(json.dumps(document, indent=2) + "\n")
+
+
+def test_settle_home_re_points_a_file_collected_before_its_proof(
+    tmp_path: Path,
+) -> None:
+    # VCU's file was collected before Penn's existed, so its rank-labelled
+    # side never met Penn's own row; the home-wide pass joins them.
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    fixtures.mkdir(parents=True)
+    a10 = _doc(["vcu"], [_row("vcu", 1, "2025-09-12", "rv-nr-penn", "vcu", 0, 1)])
+    ivy = _doc(["penn"], [_row("penn", 2, "2025-09-12", "penn", "vcu", 0, 1)])
+    _write(fixtures, "2025-men-a10.json", a10)
+    _write(fixtures, "2025-men-ivy.json", ivy)
+    _write(fixtures, "2025-women-a10.json", a10)  # another gender: no proof there
+    before = (fixtures / "2025-men-ivy.json").read_bytes()
+
+    assert [s.change.now for s in settle_home(fixtures, write=False)] == ["penn"]
+    assert "rv-nr-penn" in (fixtures / "2025-men-a10.json").read_text()
+
+    settled = settle_home(fixtures, [2025])
+    assert [(s.file, s.change.was, s.change.now) for s in settled] == [
+        ("2025-men-a10.json", "rv-nr-penn", "penn")
+    ]
+    row = json.loads((fixtures / "2025-men-a10.json").read_text())["fixtures"][0]
+    assert row["home"] == "penn"
+    assert (fixtures / "2025-men-ivy.json").read_bytes() == before
+    assert "rv-nr-penn" in (fixtures / "2025-women-a10.json").read_text()
+    # Settled files are stable, and another season is never read.
+    assert settle_home(fixtures) == []
+    assert settle_home(fixtures, [2024]) == []
+
+
+def test_a_forfeit_either_page_marks_is_borrowed_by_its_twin() -> None:
+    from src.twins import borrow_forfeits
+
+    yeshiva = _doc(
+        ["yeshiva"],
+        [_row("yeshiva", 1, "2026-09-04", "yeshiva", "york-ny", 1, 0, forfeit="home")],
+    )
+    york = _row("york-ny", 7, "2026-09-04", "yeshiva", "york-ny", 1, 0)
+    lines = borrow_forfeits([york], [yeshiva])
+    assert york["forfeit"] == "home" and len(lines) == 1
+    assert "awarded to yeshiva" in lines[0]
+    # Home and away swapped on the other page: the mark follows the slug.
+    swapped = _row("york-ny", 8, "2026-09-04", "york-ny", "yeshiva", 0, 1)
+    borrow_forfeits([swapped], [yeshiva])
+    assert swapped["forfeit"] == "away"
+
+
+def test_a_forfeit_is_not_borrowed_against_a_different_score_or_own_text() -> None:
+    from src.twins import borrow_forfeits
+
+    yeshiva = _doc(
+        ["yeshiva"],
+        [_row("yeshiva", 1, "2026-09-04", "yeshiva", "york-ny", 1, 0, forfeit="home")],
+    )
+    other_score = _row("york-ny", 7, "2026-09-04", "yeshiva", "york-ny", 2, 0)
+    own_text = _row(
+        "york-ny", 7, "2026-09-04", "yeshiva", "york-ny", 1, 0, forfeit="away"
+    )
+    not_played = _row("york-ny", 7, "2026-09-04", "yeshiva", "york-ny")
+    assert borrow_forfeits([other_score, own_text, not_played], [yeshiva]) == []
+    assert "forfeit" not in other_score and own_text["forfeit"] == "away"
+
+
+def test_settle_home_carries_a_forfeit_across_files(tmp_path: Path) -> None:
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    fixtures.mkdir(parents=True)
+    skyline = _doc(
+        ["yeshiva"],
+        [_row("yeshiva", 1, "2026-09-04", "yeshiva", "york-ny", 1, 0, forfeit="home")],
+    )
+    cunyac = _doc(
+        ["york-ny"], [_row("york-ny", 7, "2026-09-04", "yeshiva", "york-ny", 1, 0)]
+    )
+    _write(fixtures, "2026-men-cunyac.json", cunyac)
+    _write(fixtures, "2026-men-skyline.json", skyline)
+    settled = settle_home(fixtures)
+    assert [s.file for s in settled] == ["2026-men-cunyac.json"]
+    assert "forfeit borrowed" in settled[0].line()
+    row = json.loads((fixtures / "2026-men-cunyac.json").read_text())["fixtures"][0]
+    assert row["forfeit"] == "home"
+    assert settle_home(fixtures) == []
+
+
+def test_settle_home_never_re_points_to_a_member_of_the_same_file(
+    tmp_path: Path,
+) -> None:
+    # Benedictine's misread conference opponent: the member's own row is in
+    # the same file, and re-pointing without the collector's dedupe would
+    # leave the match on two rows. The next collect of the conference settles it.
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    fixtures.mkdir(parents=True)
+    nacc = _doc(
+        ["benedictine", "concordia-wisconsin"],
+        [
+            _row("benedictine", 1, "2026-09-16", "benedictine", "concordia", 2, 1),
+            _row(
+                "concordia-wisconsin",
+                7,
+                "2026-09-16",
+                "benedictine",
+                "concordia-wisconsin",
+                2,
+                1,
+            ),
+        ],
+    )
+    _write(fixtures, "2026-men-nacc.json", nacc)
+    assert settle_home(fixtures) == []
