@@ -71,6 +71,7 @@ from urllib.parse import urlsplit
 from src import paths
 from src.config import DEFAULT_CONFIG, load_schools
 from src.recipes import PRESTO
+from src.twins import settle_home
 from src.wmt import PLATFORM as WMT_PLATFORM
 from src.sidearm_live import programme_slug
 
@@ -871,7 +872,41 @@ def replay(work: Path, target: Path, since: str | None = None) -> list[str]:
                 (target / path).write_bytes(blob)
         if commit_all(target, subject):
             made.append(subject)
+    if made:
+        settled = settle_landed(work, target, since)
+        if settled:
+            made.append(settled)
     return made
+
+
+def landed_seasons(work: Path, since: str | None = None) -> list[int]:
+    """The seasons whose fixture files the work commits (after ``since``) touched."""
+    seasons: set[int] = set()
+    for commit in work_commits(work, since):
+        names = _git(work, "diff", "--name-only", "--no-renames", f"{commit}^", commit)
+        for path in names.splitlines():
+            folder, _, name = path.rpartition("/")
+            head = name.split("-", 1)[0]
+            if folder == "data/fixtures" and head.isdigit():
+                seasons.add(int(head))
+    return sorted(seasons)
+
+
+def settle_landed(work: Path, target: Path, since: str | None = None) -> str | None:
+    """Settle the landed seasons' misread opponent sides against every sibling
+    file now on the target (src/twins.py), as one commit. Returns its subject."""
+    seasons = landed_seasons(work, since)
+    if not seasons:
+        return None
+    settled = settle_home(target / "data" / "fixtures", seasons)
+    for item in settled:
+        print(f"settle: {item.file}: {item.change.line()}", flush=True)
+    files = len({item.file for item in settled})
+    subject = (
+        f"settle: {len(settled)} opponent side(s) in {files} file(s) re-pointed "
+        "by the other school's own page"
+    )
+    return subject if settled and commit_all(target, subject) else None
 
 
 def land(

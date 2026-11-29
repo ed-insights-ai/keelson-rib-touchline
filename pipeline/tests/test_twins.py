@@ -234,3 +234,39 @@ def test_a_conference_twin_needs_the_same_score_and_one_candidate() -> None:
     members = {"benedictine", "concordia-wisconsin", "concordia-chicago"}
     assert repoint_by_twins(rows, members, _index()) == []
     assert rows[0]["away"] == "concordia"
+
+
+def _write(fixtures: Path, name: str, document: dict) -> None:
+    (fixtures / name).write_text(json.dumps(document, indent=2) + "\n")
+
+
+def test_settle_home_re_points_a_file_collected_before_its_proof(
+    tmp_path: Path,
+) -> None:
+    # VCU's file was collected before Penn's existed, so its rank-labelled
+    # side never met Penn's own row; the home-wide pass joins them.
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    fixtures.mkdir(parents=True)
+    a10 = _doc(["vcu"], [_row("vcu", 1, "2025-09-12", "rv-nr-penn", "vcu", 0, 1)])
+    ivy = _doc(["penn"], [_row("penn", 2, "2025-09-12", "penn", "vcu", 0, 1)])
+    _write(fixtures, "2025-men-a10.json", a10)
+    _write(fixtures, "2025-men-ivy.json", ivy)
+    _write(fixtures, "2025-women-a10.json", a10)  # another gender: no proof there
+    before = (fixtures / "2025-men-ivy.json").read_bytes()
+
+    assert [s.change.now for s in settle_home(fixtures, write=False)] == ["penn"]
+    assert "rv-nr-penn" in (fixtures / "2025-men-a10.json").read_text()
+
+    settled = settle_home(fixtures, [2025])
+    assert [(s.file, s.change.was, s.change.now) for s in settled] == [
+        ("2025-men-a10.json", "rv-nr-penn", "penn")
+    ]
+    row = json.loads((fixtures / "2025-men-a10.json").read_text())["fixtures"][0]
+    assert row["home"] == "penn"
+    assert (fixtures / "2025-men-ivy.json").read_bytes() == before
+    assert "rv-nr-penn" in (fixtures / "2025-women-a10.json").read_text()
+    # Settled files are stable, and another season is never read.
+    assert settle_home(fixtures) == []
+    assert settle_home(fixtures, [2024]) == []

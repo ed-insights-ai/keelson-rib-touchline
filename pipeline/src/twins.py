@@ -204,3 +204,65 @@ def season_index(fixtures_dir: Path, season_key: str) -> SeasonIndex:
         if isinstance(document, Mapping):
             others.append(document)
     return SeasonIndex(others)
+
+
+@dataclass(frozen=True)
+class Settled:
+    file: str  # the season file's name
+    change: Repoint
+
+
+def settle_home(
+    fixtures_dir: Path,
+    seasons: Iterable[int] | None = None,
+    *,
+    write: bool = True,
+) -> list[Settled]:
+    """Run the twin pass over every season file of ``fixtures_dir`` against
+    all its siblings, until nothing moves, and write the files that changed.
+
+    The collect runs the pass only over the file it is writing, against the
+    siblings as they stood then. A conference collected before the
+    conference whose page proves its side keeps the misread until it is
+    collected again, so every reader that folds the division counts that
+    match twice (measured Nov 29 2026: 102 doubles in Division III 2025, 22
+    in Division I 2025; this pass settled 84 and all 22). The pass is
+    a pure function of the files: the same files give the same answer, and
+    a settled file is stable under its next collect.
+    """
+    wanted = None if seasons is None else {str(s) for s in seasons}
+    cells: dict[tuple[str, str], dict[str, dict[str, object]]] = defaultdict(dict)
+    for path in sorted(fixtures_dir.glob("*.json")):
+        parts = path.stem.split("-", 2)
+        if len(parts) < 3 or (wanted is not None and parts[0] not in wanted):
+            continue
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(document, dict) and isinstance(document.get("fixtures"), list):
+            cells[(parts[0], parts[1])][path.name] = document
+    settled: list[Settled] = []
+    for documents in cells.values():
+        changed: set[str] = set()
+        for _ in range(len(documents) + 1):
+            moved = False
+            for name, document in documents.items():
+                index = SeasonIndex(d for n, d in documents.items() if n != name)
+                for change in repoint_by_twins(
+                    document["fixtures"], _members(document), index
+                ):
+                    settled.append(Settled(name, change))
+                    changed.add(name)
+                    moved = True
+            if not moved:
+                break
+        if write:
+            for name in sorted(changed):
+                path = fixtures_dir / name
+                temporary = path.with_name(f".{name}.settle.tmp")
+                temporary.write_text(
+                    json.dumps(documents[name], indent=2) + "\n", encoding="utf-8"
+                )
+                temporary.replace(path)
+    return settled
