@@ -51,6 +51,26 @@ over_budget() {
   [ -f "$budget_marker" ]
 }
 
+# Run touchline-ui's journal CLI, its output shown and kept in $out. When it
+# fails, the failure counts unless every failed row of its timing table is a
+# budget refusal (gemini.ts exits 3 with "journal budget reached"); a schema
+# rejection or any other failure in the same batch keeps the run red.
+out=$(mktemp)
+journal() {
+  rc_file=$(mktemp)
+  { bun run journal run "$@" 2>&1; echo $? >"$rc_file"; } | tee "$out"
+  rc=$(cat "$rc_file")
+  rm -f "$rc_file"
+  [ "$rc" = 0 ] && return 0
+  rows=$(grep -E 'wall +[0-9.]+s +(exit [0-9]+|FAILED: )' "$out" || true)
+  deferred=$(printf '%s\n' "$rows" | grep -c 'journal budget reached' || true)
+  other=$(printf '%s\n' "$rows" | grep -v 'journal budget reached' | grep -c . || true)
+  if over_budget && [ "$deferred" -gt 0 ] && [ "$other" -eq 0 ]; then
+    return 0
+  fi
+  failed=1
+}
+
 failed=0
 wrote=""
 cd "$ui" || exit 2
@@ -78,12 +98,8 @@ for div in $divisions; do
     fi
     if [ -n "$keys" ]; then
       echo "→ $div $gender: $keys"
-      if ! bun run journal run --conference "$keys" --write \
-        --command "$here/gemini.ts" --model "$model" --concurrency "${JOURNAL_CONCURRENCY:-8}"; then
-        # A conference refused by the budget is deferred, not failed; gemini.ts
-        # notes every other failure in $failed_marker, checked at the end.
-        over_budget || failed=1
-      fi
+      journal --conference "$keys" --write \
+        --command "$here/gemini.ts" --model "$model" --concurrency "${JOURNAL_CONCURRENCY:-8}"
       wrote="$wrote $div-$gender"
     else
       echo "→ $div $gender: no conference changed; the national journal is behind its conferences"
@@ -91,13 +107,12 @@ for div in $divisions; do
     over_budget && break
     if [ "${JOURNAL_NATIONAL:-true}" != false ]; then
       echo "→ $div $gender: national"
-      if ! bun run journal run --national --write --command "$here/gemini.ts" --model "$model"; then
-        over_budget || failed=1
-      fi
+      journal --national --write --command "$here/gemini.ts" --model "$model"
     fi
   done
 done
 
+rm -f "$out"
 echo "journal builds written:${wrote:- none}"
 if [ -f "$failed_marker" ]; then
   echo "::error title=Journal::model requests failed:"
