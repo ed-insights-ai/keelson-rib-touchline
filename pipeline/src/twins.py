@@ -121,8 +121,14 @@ def repoint_by_twins(
     fixtures: Sequence[dict[str, object]],
     members: set[str],
     index: SeasonIndex,
+    *,
+    within: bool = True,
 ) -> list[Repoint]:
-    """Re-point, in place, each side the other programme's page proves."""
+    """Re-point, in place, each side the other programme's page proves.
+
+    ``within=False`` reads the sibling files only, never a member of this
+    file: the home-wide settle writes no dedupe, so a side re-pointed to a
+    member would leave that match on two rows of one file."""
     changes: list[Repoint] = []
     # The members' own rows from this very collect: a conference opponent's
     # own page proves a side as well as a sibling file's does.
@@ -150,7 +156,7 @@ def repoint_by_twins(
         date = str(fixture["date"])
         score = _score_for(fixture, owner)
         candidates: list[tuple[str, Mapping[str, object]]] = []
-        for source in (index, collected):
+        for source in (index, collected) if within else (index,):
             for programme in source.own:
                 if programme in (owner, printed):
                     continue
@@ -189,9 +195,79 @@ def repoint_by_twins(
     return changes
 
 
-def season_index(fixtures_dir: Path, season_key: str) -> SeasonIndex:
-    """The index of ``fixtures_dir``'s other files of ``season_key``'s season
-    and gender (``<season>-<gender>-<conference>``)."""
+def _pair_key(fixture: Mapping[str, object]) -> tuple[str, str, str]:
+    pair = sorted((str(fixture.get("home")), str(fixture.get("away"))))
+    return (str(fixture.get("date")), pair[0], pair[1])
+
+
+def _awarded(fixture: Mapping[str, object]) -> str | None:
+    side = fixture.get("forfeit")
+    if side in ("home", "away"):
+        return str(fixture.get(side))
+    return None
+
+
+def borrow_forfeits(
+    fixtures: Sequence[dict[str, object]],
+    others: Iterable[Mapping[str, object]],
+) -> list[str]:
+    """Mark a forfeit on each played row whose twin in another file marks one.
+
+    A forfeit is a property of the match: when either school's page says so,
+    the match is a forfeit for both (Daniel, Nov 29 2026, after Yeshiva's page
+    marked the Sept 4 2026 match with York (N.Y.) a forfeit and York's did
+    not, so the site and the desk disagreed about one goal). The twin is the
+    row of another file with the same date and pair and the same score; the
+    mark names the side by slug, so a twin filed with home and away swapped
+    reads the same. Own text wins: a row that already carries ``forfeit`` is
+    never touched. Mutates in place; one log line per mark borrowed.
+    """
+    marked: dict[tuple[str, str, str], tuple[str, Mapping[str, object]]] = {}
+    for document in others:
+        for row in document.get("fixtures") or ():
+            if isinstance(row, Mapping) and _played_or_forfeit(row):
+                awarded = _awarded(row)
+                if awarded is not None:
+                    marked.setdefault(_pair_key(row), (awarded, row))
+    lines: list[str] = []
+    if not marked:
+        return lines
+    for fixture in fixtures:
+        if "forfeit" in fixture or not _played_or_forfeit(fixture):
+            continue
+        found = marked.get(_pair_key(fixture))
+        if found is None:
+            continue
+        awarded, twin = found
+        if _score_for(fixture, awarded) != _score_for(twin, awarded):
+            continue
+        if awarded == fixture.get("home"):
+            fixture["forfeit"] = "home"
+        elif awarded == fixture.get("away"):
+            fixture["forfeit"] = "away"
+        else:
+            continue
+        lines.append(
+            f"forfeit borrowed: {fixture.get('id')} {fixture.get('date')} "
+            f"{fixture.get('home')} v {fixture.get('away')}, awarded to {awarded} "
+            f"by {twin.get('id')}"
+        )
+    return lines
+
+
+def _played_or_forfeit(fixture: Mapping[str, object]) -> bool:
+    return (
+        fixture.get("status") == "final"
+        and isinstance(fixture.get("home_score"), int)
+        and isinstance(fixture.get("away_score"), int)
+    )
+
+
+def sibling_documents(
+    fixtures_dir: Path, season_key: str
+) -> list[Mapping[str, object]]:
+    """``fixtures_dir``'s other files of ``season_key``'s season and gender
+    (``<season>-<gender>-<conference>``), parsed; unreadable ones skipped."""
     season, gender, _ = season_key.split("-", 2)
     others: list[Mapping[str, object]] = []
     for path in sorted(fixtures_dir.glob(f"{season}-{gender}-*.json")):
@@ -203,13 +279,23 @@ def season_index(fixtures_dir: Path, season_key: str) -> SeasonIndex:
             continue
         if isinstance(document, Mapping):
             others.append(document)
-    return SeasonIndex(others)
+    return others
+
+
+def season_index(fixtures_dir: Path, season_key: str) -> SeasonIndex:
+    """The index of ``fixtures_dir``'s other files of ``season_key``'s season
+    and gender (``<season>-<gender>-<conference>``)."""
+    return SeasonIndex(sibling_documents(fixtures_dir, season_key))
 
 
 @dataclass(frozen=True)
 class Settled:
     file: str  # the season file's name
-    change: Repoint
+    change: Repoint | str  # a re-pointing, or a borrowed forfeit's log line
+
+    def line(self) -> str:
+        text = self.change if isinstance(self.change, str) else self.change.line()
+        return f"{self.file}: {text}"
 
 
 def settle_home(
@@ -218,8 +304,9 @@ def settle_home(
     *,
     write: bool = True,
 ) -> list[Settled]:
-    """Run the twin pass over every season file of ``fixtures_dir`` against
-    all its siblings, until nothing moves, and write the files that changed.
+    """Run the twin pass, and the forfeit borrow, over every season file of
+    ``fixtures_dir`` against all its siblings, until nothing moves, and write
+    the files that changed.
 
     The collect runs the pass only over the file it is writing, against the
     siblings as they stood then. A conference collected before the
@@ -250,9 +337,14 @@ def settle_home(
             for name, document in documents.items():
                 index = SeasonIndex(d for n, d in documents.items() if n != name)
                 for change in repoint_by_twins(
-                    document["fixtures"], _members(document), index
+                    document["fixtures"], _members(document), index, within=False
                 ):
                     settled.append(Settled(name, change))
+                    changed.add(name)
+                    moved = True
+                others = [d for n, d in documents.items() if n != name]
+                for line in borrow_forfeits(document["fixtures"], others):
+                    settled.append(Settled(name, line))
                     changed.add(name)
                     moved = True
             if not moved:

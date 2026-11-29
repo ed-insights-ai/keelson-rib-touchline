@@ -657,10 +657,35 @@ def test_landing_settles_a_sibling_misread_the_new_unit_proves(tmp_path: Path) -
             {"fixtures": _fixtures(["a", "b"], [_final("a", 9, "x", "a", 0, 1)])}
         ),
     )
-    made = cd.replay(work, home)
+    made = cd.replay(work, home, settle=True)
     assert made[0] == f"collect(shadow): GAC men {SEASON}"
-    assert made[1].startswith("settle: 1 opponent side(s) in 1 file(s)")
+    assert made[1].startswith("settle: 1 opponent side(s) re-pointed in 1 file(s)")
     sac = json.loads((home / "data/fixtures" / f"{SEASON}-men-sac.json").read_text())
     assert sac["fixtures"][0]["away"] == "a"
     assert git(home, "status", "--porcelain") == ""
-    assert cd.replay(work, home) == []
+    assert cd.replay(work, home, settle=True) == []
+
+
+def test_a_replay_without_settle_leaves_the_siblings_alone(tmp_path: Path) -> None:
+    # A part joining its work home must not carry sibling files with it.
+    home = make_home(tmp_path)
+    write(
+        home / "data/fixtures" / f"{SEASON}-men-sac.json",
+        _fixtures(["x"], [_final("x", 1, "x", "rv-nr-a", 0, 1)]),
+    )
+    git(home, "commit", "-qam", "sac misread")
+    work = tmp_path / "work"
+    cd.make_work_home(home, work, SEASON)
+    cd.collect_unit(
+        work,
+        unit("GAC"),
+        SEASON,
+        accept_loss=False,
+        timeout=60,
+        runner=fake_runner(
+            {"fixtures": _fixtures(["a", "b"], [_final("a", 9, "x", "a", 0, 1)])}
+        ),
+    )
+    assert cd.replay(work, home) == [f"collect(shadow): GAC men {SEASON}"]
+    sac = json.loads((home / "data/fixtures" / f"{SEASON}-men-sac.json").read_text())
+    assert sac["fixtures"][0]["away"] == "rv-nr-a"

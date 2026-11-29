@@ -76,7 +76,12 @@ from src.membership import (
 )
 from src.page_state import BoxArchive, PageStateStore
 from src.programmes import load_programmes, programme_points
-from src.twins import repoint_by_twins, season_index
+from src.twins import (
+    SeasonIndex,
+    borrow_forfeits,
+    repoint_by_twins,
+    sibling_documents,
+)
 from src.recipes import PRESTO, SIDEARM, WMT, NoCollector, Recipe, live_recipe
 from src.sidearm_live import (
     DEFAULT_LAYERS,
@@ -737,7 +742,8 @@ def _borrow_twin_exhibitions(
     conferences' season files for the same season and gender (the siblings
     ``{season}-{gender}-*.json`` of this collect's own file, which is never
     read), keys them by (date, sorted slug pair) exactly as the dedupe does,
-    and borrows the one mark.  Nothing else crosses: not neutral, forfeit,
+    and borrows the one mark.  Nothing else crosses here (a forfeit is
+    borrowed by ``twins.borrow_forfeits``): not neutral,
     time, venue or scores, and ``conference_game`` is not touched.
 
     Two rules bound it.  Own text always wins: a row that already carries any
@@ -1269,16 +1275,19 @@ def _assemble(
     # one log line per re-pointing (src/twins.py).
     # The source rows are re-pointed, before the dedupe copies them, so the
     # box-score links indexed from them below key on the settled pair.
+    siblings = sibling_documents(
+        data_root / "data" / "fixtures",
+        f"{season}-{gender}-{programme_slug(conference)}",
+    )
     for change in repoint_by_twins(
-        all_fixtures,
-        {result.slug for result in results},
-        season_index(
-            data_root / "data" / "fixtures",
-            f"{season}-{gender}-{programme_slug(conference)}",
-        ),
+        all_fixtures, {result.slug for result in results}, SeasonIndex(siblings)
     ):
         print(change.line(), flush=True)
     fixtures, duplicates = _dedupe_fixtures(all_fixtures)
+    # A forfeit either school's page marks is a forfeit of the match: borrow
+    # the mark from a sibling file's twin row (src/twins.py).
+    for line in borrow_forfeits(fixtures, siblings):
+        print(line, flush=True)
     # A friendly one side marked and the other did not, across two conference
     # files: borrow the mark from the twin row before the season file is
     # written (bead tl-1go).  Read-only over the sibling files, own text wins.

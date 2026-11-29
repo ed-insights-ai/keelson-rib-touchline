@@ -27,9 +27,9 @@ def main(argv: list[str] | None = None) -> int:
     home = args.home.resolve() if args.home else data_root()
     settled = settle_home(home / "data" / "fixtures", args.season, write=not args.check)
     for item in settled:
-        print(f"{item.file}: {item.change.line()}")
-    verb = "would re-point" if args.check else "re-pointed"
-    print(f"settle-twins: {verb} {len(settled)} side(s) in {home}")
+        print(item.line())
+    verb = "would change" if args.check else "changed"
+    print(f"settle-twins: {verb} {len(settled)} row(s) in {home}")
     return 1 if args.check and settled else 0
 
 

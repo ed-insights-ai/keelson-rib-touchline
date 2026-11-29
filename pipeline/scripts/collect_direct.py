@@ -846,10 +846,16 @@ def work_commits(work: Path, since: str | None = None) -> list[str]:
     return _git(work, "rev-list", "--reverse", f"{root}..HEAD").split()
 
 
-def replay(work: Path, target: Path, since: str | None = None) -> list[str]:
+def replay(
+    work: Path, target: Path, since: str | None = None, *, settle: bool = False
+) -> list[str]:
     """Replay each work commit (after ``since``) onto the target checkout as
     one commit.  Returns the subjects of the commits made (a commit that
-    changes nothing on the target makes none)."""
+    changes nothing on the target makes none).
+
+    With ``settle`` (a landing on the data home, never a part joining its
+    work home: a settle commit there would carry whole sibling files onto
+    the target), the landed seasons are then settled as one more commit."""
     made: list[str] = []
     for commit in work_commits(work, since):
         subject = _git(work, "log", "-1", "--format=%s", commit).strip()
@@ -872,7 +878,7 @@ def replay(work: Path, target: Path, since: str | None = None) -> list[str]:
                 (target / path).write_bytes(blob)
         if commit_all(target, subject):
             made.append(subject)
-    if made:
+    if made and settle:
         settled = settle_landed(work, target, since)
         if settled:
             made.append(settled)
@@ -900,12 +906,14 @@ def settle_landed(work: Path, target: Path, since: str | None = None) -> str | N
         return None
     settled = settle_home(target / "data" / "fixtures", seasons)
     for item in settled:
-        print(f"settle: {item.file}: {item.change.line()}", flush=True)
+        print(f"settle: {item.line()}", flush=True)
     files = len({item.file for item in settled})
-    subject = (
-        f"settle: {len(settled)} opponent side(s) in {files} file(s) re-pointed "
-        "by the other school's own page"
-    )
+    forfeits = sum(isinstance(item.change, str) for item in settled)
+    sides = len(settled) - forfeits
+    parts = [f"{sides} opponent side(s) re-pointed"] if sides else []
+    if forfeits:
+        parts.append(f"{forfeits} forfeit mark(s) borrowed")
+    subject = f"settle: {' and '.join(parts)} in {files} file(s) by the other school's own page"
     return subject if settled and commit_all(target, subject) else None
 
 
@@ -918,7 +926,7 @@ def land(
     branch: str,
     retries: int,
 ) -> tuple[list[str], str]:
-    made = replay(work, target)
+    made = replay(work, target, settle=True)
     if not push or not made:
         return made, _git(target, "rev-parse", "HEAD").strip()
     for attempt in range(retries + 1):
@@ -939,7 +947,7 @@ def land(
         # The branch moved under us (another job landed): start again from it.
         _git(target, "fetch", "-q", "--depth", "1", remote, branch)
         _git(target, "reset", "-q", "--hard", "FETCH_HEAD")
-        made = replay(work, target)
+        made = replay(work, target, settle=True)
         if not made:
             return made, _git(target, "rev-parse", "HEAD").strip()
     raise DirectError(f"could not push {branch} after {retries + 1} attempts")
