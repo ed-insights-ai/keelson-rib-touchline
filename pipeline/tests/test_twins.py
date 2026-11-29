@@ -461,3 +461,12 @@ def test_a_folded_box_score_follows_the_kept_rows_orientation_and_gaps_follow(
     home = moved["teams"][moved["home_index"]]["name"]
     assert home == "Oklahoma Baptist" and rows[0]["home"] == "oklahoma-baptist"
     assert document["missing"] == {}
+
+
+def test_a_moved_box_with_no_known_home_side_stays_unknown(tmp_path: Path) -> None:
+    from src.twins import _move_matches
+
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"matches": {"a": {"teams": []}}}))
+    _move_matches(path, {"a": ("b", "x")}, [{"id": "b", "home": "y"}])
+    assert json.loads(path.read_text())["matches"] == {"b": {"teams": []}}

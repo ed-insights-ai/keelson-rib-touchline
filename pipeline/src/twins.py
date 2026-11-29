@@ -446,9 +446,10 @@ def _move_matches(
         record = matches.pop(gone, None)
         reason = missing.pop(gone, None) if missing is not None else None
         if record is not None and survivor not in matches:
-            if home != homes.get(survivor) and isinstance(record, dict):
-                record = dict(record)
-                record["home_index"] = 1 - int(record.get("home_index") or 0)
+            index = record.get("home_index") if isinstance(record, dict) else None
+            if home != homes.get(survivor) and index in (0, 1):
+                record = dict(record)  # type: ignore[arg-type]
+                record["home_index"] = 1 - index  # an unknown side stays unknown
             matches[survivor] = record
         if missing is not None:
             if survivor in matches:
