@@ -1171,6 +1171,14 @@ def hosted_other_match(
     return pair
 
 
+# A bracket line with "at" between the two names: "#12 Ferrum at #5 Barton" on
+# Ferrum's own 2025 conference-tournament rows (sidearm:ferrum:7361, and "#11
+# Ferrum at #6 Chowan", 7735), minted as ferrum-5-barton. "at" also joins a
+# school's own name ("Texas at Dallas"), so the split holds only when the
+# left half is the owner and the right half carries a rank or seed.
+_OWNER_AT = re.compile(r"^(?P<left>.+?)\s+(?:at|@)\s+(?P<right>.+)$", re.IGNORECASE)
+
+
 def own_side_opponent(
     opponent_name: str,
     *,
@@ -1185,6 +1193,14 @@ def own_side_opponent(
     """
     pair = _two_team_names(opponent_name)
     if pair is None:
+        at = _OWNER_AT.match(_clean_team_name(opponent_name))
+        if (
+            at is not None
+            and _seeded(at["right"])
+            and opponent_slug(at["left"], aliases, scope=scope, owner=owner_slug)
+            == owner_slug
+        ):
+            return at["right"]
         return opponent_name
     if opponent_slug(pair[0], aliases, scope=scope, owner=owner_slug) == owner_slug:
         return pair[1]
@@ -2501,6 +2517,27 @@ def member_alias_collisions(
     return collisions
 
 
+# A promotion the site typed into the opponent cell after the name, measured
+# Nov 29 2026 on four D2 pages: "UMary Pink Game" and "Southwest Minnesota
+# State Gypsy Days" (Northern State 2022, sidearm:northern-state:12783 and
+# 12785; the box-score URLs carry the same text), "Dominican Senior Night"
+# and "Wilmington Senior Day" (Bridgeport 2023 and 2024), and "Wilmington UB
+# wins PKs" (Bridgeport 2025-11-12, a 2-2 draw). Each was minted as a
+# stranger beside the school's own record. Only a trailing phrase from this
+# list is dropped, and only when a name is left before it.
+_PROMOTION_SUFFIX = re.compile(
+    r"(?<=\S)\s*[-–—:(]?\s*\b(?:senior\s+(?:night|day)|pink\s+(?:game|out)"
+    r"|gypsy\s+days|homecoming|\S+\s+wins?\s+(?:on\s+)?(?:pks?|penalty\s+kicks|penalties))"
+    r"\s*\)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _published_opponent(name: str) -> str:
+    """``name`` without a trailing promotion (``_PROMOTION_SUFFIX``)."""
+    return _PROMOTION_SUFFIX.sub("", name).strip() or name
+
+
 def opponent_slug(
     name: str,
     aliases: dict[str, str],
@@ -2524,6 +2561,7 @@ def opponent_slug(
     contradiction was wrong on 11 of 14 measured rows (renamed schools:
     "Tusculum College", "Thomas More College", "Mars Hill College").
     """
+    name = _published_opponent(name)
     if scope is not None and scope.declared:
         declared = scope.declared_slug(name, owner)
         if declared is not None:

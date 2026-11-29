@@ -156,6 +156,26 @@ ROWS = [
         "saint-marys-california",
         "saint-marys",
     ),
+    # Box scores name Texas A&M-Victoria and Texas A&M San Antonio, both
+    # NAIA; the token subset read each as Texas A&M (desk report, Nov 29).
+    (
+        "Texas A&M-Victoria",
+        "prairie-view-a-m",
+        "SWAC",
+        2026,
+        "women",
+        "texas-a-m",
+        "texas-a-m-victoria",
+    ),
+    (
+        "Texas A&M San Antonio",
+        "uiw",
+        "SOUTHLAND",
+        2026,
+        "women",
+        "texas-a-m",
+        "texas-a-m-san-antonio",
+    ),
     # Division II
     (
         "Lincoln College",
@@ -372,7 +392,7 @@ def test_what_the_parenthetical_says_still_counts() -> None:
 
 def test_schools_toml_declarations_are_valid() -> None:
     declared = load_declared_strangers()
-    assert len(declared) == 16
+    assert len(declared) == 18
     assert all(entry.source for entry in declared)
     errors = declared_stranger_errors(
         declared, load_schools(), document=load_membership()

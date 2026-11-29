@@ -105,7 +105,7 @@ def test_nothing_moves_without_proof() -> None:
         assert row["away"] == "loyola"
 
 
-def test_two_candidates_or_an_uncollected_programme_stay_as_read() -> None:
+def test_two_candidates_stay_as_read_and_an_uncollected_programme_yields() -> None:
     twin = _doc(
         ["loyola-maryland"],
         [
@@ -116,7 +116,14 @@ def test_two_candidates_or_an_uncollected_programme_stay_as_read() -> None:
     )
     rows = [_row("green-bay", 1, "2026-08-20", "green-bay", "loyola", 0, 2)]
     assert repoint_by_twins(rows, {"green-bay"}, _index(A10, twin)) == []
+    # A programme whose page was not collected holds nothing against the
+    # page that lists the match: Centenary (La.) for Centenary (N.J.).
     rows = [_row("green-bay", 1, "2026-08-20", "green-bay", "quiet", 0, 2)]
+    assert [
+        c.now for c in repoint_by_twins(rows, {"green-bay"}, _index(A10, UNCOLLECTED))
+    ] == ["loyola-chicago"]
+    # With no page listing it, the uncollected programme's side stands.
+    rows = [_row("green-bay", 1, "2026-08-21", "green-bay", "quiet", 0, 2)]
     assert repoint_by_twins(rows, {"green-bay"}, _index(A10, UNCOLLECTED)) == []
     assert rows[0]["away"] == "quiet"
 
@@ -354,3 +361,112 @@ def test_settle_home_never_re_points_to_a_member_of_the_same_file(
     )
     _write(fixtures, "2026-men-nacc.json", nacc)
     assert settle_home(fixtures) == []
+
+
+def test_settle_home_with_the_fold_joins_a_same_file_double_and_its_box_score(
+    tmp_path: Path,
+) -> None:
+    # Harding's page printed "Okla. Baptist"; Oklahoma Baptist's own row is in
+    # the same file. With the collector's dedupe the two rows become one, and
+    # the folded row's box score stands under the kept row's id.
+    from scripts.collect_board import _dedupe_fixtures
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    matches = tmp_path / "data" / "matches"
+    fixtures.mkdir(parents=True)
+    matches.mkdir()
+    gac = _doc(
+        ["harding", "oklahoma-baptist"],
+        [
+            _row("harding", 1, "2024-10-12", "harding", "okla-baptist", 4, 1),
+            _row(
+                "oklahoma-baptist", 2, "2024-10-12", "harding", "oklahoma-baptist", 4, 1
+            ),
+        ],
+    )
+    _write(fixtures, "2024-women-gac.json", gac)
+    _write(matches, "2024-women-gac.json", {"matches": {"sidearm:harding:1": {"n": 1}}})
+
+    settled = settle_home(fixtures, fold=_dedupe_fixtures)
+    assert [s.line().split(": ", 1)[1].split(" ")[0] for s in settled] == [
+        "twin:",
+        "folded",
+    ]
+    rows = json.loads((fixtures / "2024-women-gac.json").read_text())["fixtures"]
+    assert len(rows) == 1 and {rows[0]["home"], rows[0]["away"]} == {
+        "harding",
+        "oklahoma-baptist",
+    }
+    kept = rows[0]["id"]
+    box = json.loads((matches / "2024-women-gac.json").read_text())["matches"]
+    assert list(box) == [kept] and box[kept] == {"n": 1}
+    assert settle_home(fixtures, fold=_dedupe_fixtures) == []
+
+
+def test_a_folded_box_score_follows_the_kept_rows_orientation_and_gaps_follow(
+    tmp_path: Path,
+) -> None:
+    # Each page lists itself home (a neutral site). The dedupe keeps the
+    # member's row, so the moved box's home_index must name the same team
+    # through the kept row, and the kept row's gap closes.
+    from scripts.collect_board import _dedupe_fixtures
+    from src.twins import settle_home
+
+    fixtures = tmp_path / "data" / "fixtures"
+    matches = tmp_path / "data" / "matches"
+    fixtures.mkdir(parents=True)
+    matches.mkdir()
+    gac = _doc(
+        ["harding", "oklahoma-baptist"],
+        [
+            _row(
+                "harding", 1, "2024-10-12", "harding", "okla-baptist", 4, 1, venue="x"
+            ),
+            _row(
+                "oklahoma-baptist",
+                2,
+                "2024-10-12",
+                "oklahoma-baptist",
+                "harding",
+                1,
+                4,
+                venue="x",
+                time="19:00",
+            ),
+        ],
+    )
+    _write(fixtures, "2024-women-gac.json", gac)
+    box = {
+        "teams": [
+            {"name": "Harding", "score": 4},
+            {"name": "Oklahoma Baptist", "score": 1},
+        ],
+        "home_index": 0,
+    }
+    _write(
+        matches,
+        "2024-women-gac.json",
+        {
+            "matches": {"sidearm:harding:1": box},
+            "missing": {"sidearm:oklahoma-baptist:2": "no box-score link"},
+        },
+    )
+
+    settle_home(fixtures, fold=_dedupe_fixtures)
+    rows = json.loads((fixtures / "2024-women-gac.json").read_text())["fixtures"]
+    assert [row["id"] for row in rows] == ["sidearm:oklahoma-baptist:2"]
+    document = json.loads((matches / "2024-women-gac.json").read_text())
+    moved = document["matches"]["sidearm:oklahoma-baptist:2"]
+    home = moved["teams"][moved["home_index"]]["name"]
+    assert home == "Oklahoma Baptist" and rows[0]["home"] == "oklahoma-baptist"
+    assert document["missing"] == {}
+
+
+def test_a_moved_box_with_no_known_home_side_stays_unknown(tmp_path: Path) -> None:
+    from src.twins import _move_matches
+
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps({"matches": {"a": {"teams": []}}}))
+    _move_matches(path, {"a": ("b", "x")}, [{"id": "b", "home": "y"}])
+    assert json.loads(path.read_text())["matches"] == {"b": {"teams": []}}
