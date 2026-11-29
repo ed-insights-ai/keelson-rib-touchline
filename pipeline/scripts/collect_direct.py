@@ -71,7 +71,7 @@ from urllib.parse import urlsplit
 from src import paths
 from src.config import DEFAULT_CONFIG, load_schools
 from src.recipes import PRESTO
-from src.twins import settle_home
+from src.twins import Folded, settle_home
 from src.wmt import PLATFORM as WMT_PLATFORM
 from src.sidearm_live import programme_slug
 
@@ -904,13 +904,18 @@ def settle_landed(work: Path, target: Path, since: str | None = None) -> str | N
     seasons = landed_seasons(work, since)
     if not seasons:
         return None
-    settled = settle_home(target / "data" / "fixtures", seasons)
+    from scripts.collect_board import _dedupe_fixtures
+
+    settled = settle_home(target / "data" / "fixtures", seasons, fold=_dedupe_fixtures)
     for item in settled:
         print(f"settle: {item.line()}", flush=True)
     files = len({item.file for item in settled})
     forfeits = sum(isinstance(item.change, str) for item in settled)
-    sides = len(settled) - forfeits
+    folds = sum(isinstance(item.change, Folded) for item in settled)
+    sides = len(settled) - forfeits - folds
     parts = [f"{sides} opponent side(s) re-pointed"] if sides else []
+    if folds:
+        parts.append(f"{folds} double row(s) folded")
     if forfeits:
         parts.append(f"{forfeits} forfeit mark(s) borrowed")
     subject = f"settle: {' and '.join(parts)} in {files} file(s) by the other school's own page"

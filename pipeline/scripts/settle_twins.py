@@ -14,6 +14,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from scripts.collect_board import _dedupe_fixtures
 from src.paths import data_root
 from src.twins import settle_home
 
@@ -25,7 +26,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     home = args.home.resolve() if args.home else data_root()
-    settled = settle_home(home / "data" / "fixtures", args.season, write=not args.check)
+    settled = settle_home(
+        home / "data" / "fixtures",
+        args.season,
+        write=not args.check,
+        fold=_dedupe_fixtures,
+    )
     for item in settled:
         print(item.line())
     verb = "would change" if args.check else "changed"

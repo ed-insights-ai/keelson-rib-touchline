@@ -228,6 +228,8 @@ name         = "Oklahoma Baptist"
 abbreviation = "OKBU"
 conference   = "GAC"
 mascot       = "Bison"
+# Harding prints "Oklahoma Bapt." (2022) and "Okla. Baptist" (2024-2025, sidearm:harding:14355).
+aliases      = ["Oklahoma Bapt.", "Okla. Baptist"]
 gender       = "women"
 ordinal      = 11
 prefix       = "okbu"
@@ -760,7 +762,8 @@ years        = [2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["Sul Ross State University"]
+# Texas Woman's prints "Sul Ross" (2024-10-29, 2025-09-20).
+aliases      = ["Sul Ross State University", "Sul Ross"]
 city         = "Alpine, Texas"
 city_source  = "schedule-page home venue location, https://srlobos.com/sports/womens-soccer/schedule/2026"
 identity_accessed = "2026-11-08"
@@ -2375,7 +2378,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["Black Hills State University"]
+# A peer prints "Black Hills" (2023-10-15).
+aliases      = ["Black Hills State University", "Black Hills"]
 city         = "Spearfish, S.D."
 city_source  = "schedule-page home venue location, https://www.bhsuathletics.com/sports/womens-soccer (Spearfish, S.D., read by the probe 2026-11-08); the rmacsports.org member JSON prints Spearfish, S.D."
 identity_accessed = "2026-11-08"
@@ -2506,7 +2510,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["New Mexico Highlands University", "N.M. Highlands"]
+# CSU Pueblo prints "NM Highlands" (2025-11-02, sidearm:csu-pueblo:9269).
+aliases      = ["New Mexico Highlands University", "N.M. Highlands", "NM Highlands"]
 city         = "Las Vegas, N.M."
 city_source  = "schedule-page home venue location, https://nmhuathletics.com/sports/womens-soccer (Las Vegas, N.M., read by the probe 2026-11-08); the rmacsports.org member JSON prints Las Vegas, N.M."
 identity_accessed = "2026-11-08"
@@ -2524,7 +2529,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["Regis University"]
+# New Mexico Highlands' page misspells it "Regis Univerisity" (2023-10-08).
+aliases      = ["Regis University", "Regis Univerisity"]
 city         = "Denver, Colo."
 city_source  = "schedule-page home venue location, https://regisrangers.com/sports/womens-soccer (Denver, Colo., read by the probe 2026-11-08); the rmacsports.org member JSON prints Denver, Colo."
 identity_accessed = "2026-11-08"
@@ -2558,6 +2564,8 @@ name         = "Western Colorado"
 abbreviation = "WCU"
 conference   = "RMAC"
 mascot       = "Mountaineers"
+# CSU Pueblo prints bare "Western" (2022-09-18, 2023-10-06); bare, it names a school only inside the RMAC.
+member_aliases = ["Western"]
 gender       = "women"
 base_url     = "https://gomountaineers.com/sports/womens-soccer"
 years        = [2022, 2023, 2024, 2025, 2026]
@@ -3310,7 +3318,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["Le Moyne College"]
+# Saint Francis prints "LeMoyne" (2023-10-15, sidearm:saint-francis:11668), as the women's peers do.
+aliases      = ["Le Moyne College", "LeMoyne"]
 city         = "De Witt, N.Y."
 city_source  = "design/batch1-membership-2026-09-02.md (DeWitt campus, Syracuse mailing address; spelled as the 2023 Gazetteer places file spells the CDP)"
 identity_accessed = "2026-09-02"
@@ -3417,7 +3426,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["American International College", "AIC", "American Int'l"]
+# Southern Connecticut's page misspells it "American Internantional" (2023-10-21).
+aliases      = ["American International College", "AIC", "American Int'l", "American Internantional"]
 city         = "Springfield, Mass."
 city_source  = "schedule-page home venue location, https://aicyellowjackets.com/sports/womens-soccer/schedule/2026"
 identity_accessed = "2026-11-08"
@@ -5075,6 +5085,8 @@ name         = "California (Pa.)"
 abbreviation = "CUP"
 conference   = "PSAC"
 mascot       = "Vulcans"
+# IUP prints bare "Cal" (2022-08-31, 10-05); bare, it names a school only inside the PSAC.
+member_aliases = ["Cal"]
 gender       = "women"
 base_url     = "https://calvulcans.com/sports/womens-soccer"
 years        = [2022, 2023, 2024, 2025, 2026]
@@ -6861,7 +6873,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["Grand Valley State University"]
+# Northern Michigan prints "Grand Valley" (2025-09-26, 10-24, 11-14).
+aliases      = ["Grand Valley State University", "Grand Valley"]
 city         = "Allendale, Mich."
 city_source  = "schedule-page home venue location, https://gvsulakers.com/sports/womens-soccer/schedule/2026; the gliac.org member JSON prints Allendale, MI (read 2026-11-08)"
 identity_accessed = "2026-11-08"
@@ -7959,7 +7972,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["Erskine College"]
+# Belmont Abbey's page misspells it "Erksine" (2023-10-09).
+aliases      = ["Erskine College", "Erksine"]
 city         = "Due West, S.C."
 city_source  = "schedule-page home venue location, https://erskinesports.com/sports/mens-soccer (Due West, S.C., read by the probe 2026-09-04); the conferencecarolinas.com member JSON prints Due West, SC"
 identity_accessed = "2026-09-04"
@@ -8691,7 +8705,8 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
-aliases      = ["University of South Carolina Beaufort"]
+# Georgia College prints "S.C. Beaufort" (2022-09-14).
+aliases      = ["University of South Carolina Beaufort", "S.C. Beaufort"]
 city         = "Bluffton, S.C."
 city_source  = "schedule-page home venue location, https://uscbathletics.com/sports/womens-soccer/schedule/2026 (Bluffton, South Carolina at Finland Field on 11 home rows, read 2026-11-08); Georgia College's schedule prints the venue as Bluffton, S.C.; the peachbeltconference.org member JSON prints Beaufort, S.C."
 identity_accessed = "2026-11-08"
@@ -10254,7 +10269,8 @@ enabled      = true
 # Hawaii Hilo 2026 prints "Westmont Warriors"; Dominguez Hills, Hawaii
 # Pacific and Jessup print "Westmont College" and Dominican "Westmont
 # College (Calif.)", which fold to the name.
-aliases      = ["Westmont College", "Westmont Warriors"]
+# Hawaii Pacific's page misspells it "Westmost" (2025-10-23, sidearm:hawaii-pacific:10927).
+aliases      = ["Westmont College", "Westmont Warriors", "Westmost"]
 city         = "Santa Barbara, Calif."
 city_source  = "the college's main site, https://www.westmont.edu/ (955 La Paz Road, Santa Barbara, CA 93108), the men's stanza's source, and the thepacwest.com member JSON (Santa Barbara, CA, read 2026-11-08); the 2026 women's schedule page prints only Westmont as the home venue"
 identity_accessed = "2026-11-08"
@@ -10664,7 +10680,8 @@ enabled      = true
 # Seattle Pacific 2026 prints "MSU Billings"; Northwest Nazarene and
 # Western Oregon print "Montana State University Billings"; both are
 # aliases already.
-aliases      = ["MSU Billings", "Montana State University Billings", "Montana State-Billings", "Mont. St. Billings"]
+# Simon Fraser prints "Montana St. Billings" (2025-10-04, 10-30); a mid-name "St." folds to Saint.
+aliases      = ["MSU Billings", "Montana State University Billings", "Montana State-Billings", "Mont. St. Billings", "Montana St. Billings"]
 city         = "Billings, Mont."
 city_source  = "schedule-page home venue location, https://msubsports.com/sports/womens-soccer/schedule/2026 (Billings, MT, Yellowjacket Soccer Field, for all 12 2026 home matches, read 2026-11-08); the gnacsports.com member JSON prints Billings, Mont."
 identity_accessed = "2026-11-08"
@@ -35913,3 +35930,15 @@ spelling = "Columbia College"
 owner    = "missouri-st-louis"
 slug     = "columbia-mo"  # as Truman's "Columbia College (Mo.)" resolves
 source   = "missouri-st-louis/2023-men-schedule.html and 2023-women: 2023-08-20 at Don Dallas Soccer Field, opponent link www.columbiacougars.com (Columbia College, Columbia, Mo., NAIA), read as Columbia (New York) and Columbia (CACC)"
+
+[[not_a_programme]]
+level    = "d1"
+spelling = "Texas A&M-Victoria"
+slug     = "texas-a-m-victoria"
+source   = "prairie-view-a-m 2026 women: 2026-09-24 at PVAMU Soccer Complex, box score sidearm:prairie-view-a-m:10878 names Texas A&M-Victoria (NAIA), read by token subset as Texas A&M; Texas A&M's own page lists Alabama that day"
+
+[[not_a_programme]]
+level    = "d1"
+spelling = "Texas A&M San Antonio"
+slug     = "texas-a-m-san-antonio"
+source   = "uiw 2026 women: 2026-08-16 at Gayle & Tom Benson Stadium, box score sidearm:uiw:7790 names Texas A&M San Antonio (NAIA), read by token subset as Texas A&M; no twin on Texas A&M's page"
