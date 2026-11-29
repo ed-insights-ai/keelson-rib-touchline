@@ -43,7 +43,8 @@ season=${TOUCHLINE_SEASON:-$(date -u +%Y)}
 export JOURNAL_USAGE_LOG="$usage" TOUCHLINE_SEASON="$season"
 : >>"$usage"
 budget_marker="$usage.budget"
-rm -f "$budget_marker"
+failed_marker="$usage.failed"
+rm -f "$budget_marker" "$failed_marker"
 
 # True once gemini.ts has refused to ask past the budget.
 over_budget() {
@@ -79,8 +80,8 @@ for div in $divisions; do
       echo "→ $div $gender: $keys"
       if ! bun run journal run --conference "$keys" --write \
         --command "$here/gemini.ts" --model "$model" --concurrency "${JOURNAL_CONCURRENCY:-8}"; then
-        # A conference refused by the budget is deferred, not failed; one that
-        # failed for another reason in the same batch is still in the log above.
+        # A conference refused by the budget is deferred, not failed; gemini.ts
+        # notes every other failure in $failed_marker, checked at the end.
         over_budget || failed=1
       fi
       wrote="$wrote $div-$gender"
@@ -98,6 +99,11 @@ for div in $divisions; do
 done
 
 echo "journal builds written:${wrote:- none}"
+if [ -f "$failed_marker" ]; then
+  echo "::error title=Journal::model requests failed:"
+  cat "$failed_marker"
+  failed=1
+fi
 if over_budget; then
   echo "::warning title=Journal budget::$(cat "$budget_marker") The conferences not written stay stale and the next run writes them."
 fi

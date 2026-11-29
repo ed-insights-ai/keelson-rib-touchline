@@ -66,7 +66,9 @@ tier asked for and the summary says how many were.
 
 **Budget.** Before each request `gemini.ts` sums the log. At or over
 `JOURNAL_BUDGET_USD` it asks nothing, leaves `usage.jsonl.budget`, and exits 3.
-`run.sh` then stops, with a warning rather than a failure. The conferences not
+`run.sh` then stops, with a warning rather than a failure; any other model
+failure is noted in `usage.jsonl.failed` and still fails the run. With a budget
+set, a model with no price in `gemini.ts` is refused before anything is asked. The conferences not
 written stay stale, so the next run writes them. A national journal older
 than one of its conference journals is written by the next run too, even when
 no conference changed (`stale.ts` prints `national` for it). Up to eight requests

@@ -262,14 +262,17 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
         const e = err as Error;
         const timedOut = e.name === "TimeoutError" || e.name === "AbortError";
         last = timedOut ? `timed out after ${ms()} ms` : `request failed: ${e.message}`;
+        // A timeout, or a reply that broke off after an answering status, may
+        // have been billed: reserved, and asked again once at most.
+        const billable = timedOut || (status >= 200 && status < 300) || status === 504;
         record(ctx, {
           ...row,
           status: timedOut ? "timeout" : "network",
           code: status || null,
           ms: ms(),
-          ...(timedOut ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {}),
+          ...(billable ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {}),
         });
-        if (timedOut && ++timeouts >= TIMEOUT_TRIES) throw new Error(last);
+        if (billable && ++timeouts >= TIMEOUT_TRIES) throw new Error(last);
         continue;
       }
       let reply: Reply | null = null;
@@ -338,20 +341,35 @@ async function main(): Promise<number> {
     budget: budgetFrom(process.env.JOURNAL_BUDGET_USD),
     reserve: Number(process.env.JOURNAL_TIMEOUT_RESERVE_USD ?? "0.75") || 0,
   };
+  // A failure that is not the budget's is also noted beside the log, so run.sh
+  // can tell a deferral from a failure in the same batch.
+  const fail = (why: string): number => {
+    process.stderr.write(`${why}\n`);
+    if (ctx.log) appendFileSync(`${ctx.log}.failed`, `${ctx.scope}: ${why}\n`);
+    return 1;
+  };
+  if (
+    ctx.budget !== null &&
+    costOf(ctx.model, ctx.tier, { prompt: 0, cached: 0, output: 0, thoughts: 0 }) === null
+  ) {
+    return fail(`${ctx.model} has no price on file, so a budget cannot be held; add it to PRICES`);
+  }
   const prompt = await Bun.stdin.text();
   let asked: Asked;
   try {
     asked = await ask(prompt, ctx);
   } catch (err) {
-    process.stderr.write(`${(err as Error).message}\n`);
-    return err instanceof BudgetReached ? 3 : 1;
+    if (err instanceof BudgetReached) {
+      process.stderr.write(`${err.message}\n`);
+      return 3;
+    }
+    return fail((err as Error).message);
   }
   const text = replyText(asked.reply);
   if (!text.trim()) {
-    process.stderr.write(
-      `the model returned no text (finish ${asked.reply.candidates?.[0]?.finishReason ?? "none"})\n`,
+    return fail(
+      `the model returned no text (finish ${asked.reply.candidates?.[0]?.finishReason ?? "none"})`,
     );
-    return 1;
   }
   process.stdout.write(text);
   return 0;

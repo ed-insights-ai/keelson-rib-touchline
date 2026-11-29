@@ -209,6 +209,7 @@ describe("gemini.ts as the journal's model command", () => {
     expect(calls).toBe(before);
     expect(err).toContain("journal budget reached");
     expect(existsSync(`${log}.budget`)).toBe(true);
+    expect(existsSync(`${log}.failed`)).toBe(false);
   });
 
   test("a timed-out attempt is logged at the reserve and asked again once", async () => {
@@ -227,6 +228,28 @@ describe("gemini.ts as the journal's model command", () => {
     expect(got.map((l) => l.status)).toEqual(["timeout", "timeout"]);
     expect(got.every((l) => l.cost_kind === "reserve" && l.cost_usd === 0.75)).toBe(true);
     expect(spentIn(log)).toBeCloseTo(1.5, 10);
+    expect(readFileSync(`${log}.failed`, "utf8")).toContain("d2 men: timed out");
+  });
+
+  test("a budget with an unpriced model is refused before anything is asked", async () => {
+    const log = join(dir, "unpriced.jsonl");
+    const before = calls;
+    const child = Bun.spawn([GEMINI, "-p", "--model", "gemini-unpriced"], {
+      stdin: new Blob(["x"]),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        GEMINI_API_KEY: "test-key",
+        GEMINI_API_BASE: server.url.origin,
+        JOURNAL_USAGE_LOG: log,
+        JOURNAL_BUDGET_USD: "5",
+      },
+    });
+    const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    expect(code).toBe(1);
+    expect(err).toContain("no price on file");
+    expect(calls).toBe(before);
   });
 
   test("a 504 is held like a timeout: reserved and asked again once", async () => {
