@@ -9,7 +9,10 @@
 //     TOUCHLINE_GENDER=… bun <rib>/site/journal/stale.ts [--only a,b]
 //
 // Prints one line: this build's journal directory (journal/ or journal/d1,
-// under the checkout), a tab, and the keys comma-separated (empty when none).
+// under the checkout), a tab, the keys comma-separated (empty when none), a
+// tab, and "national" when the build's national journal is older than one of
+// its conference journals (a run the budget stopped before the national one),
+// else nothing.
 // --only names the conferences to write whatever their stamps, kept to the
 // ones this build follows: a trial, or a rewrite asked for by hand.
 //
@@ -52,6 +55,32 @@ export function staleKeys(seasons: readonly Seasonish[], dir: string): string[] 
   return out;
 }
 
+const generatedAt = (path: string): number | null => {
+  try {
+    const t = Date.parse(JSON.parse(readFileSync(path, "utf8"))?.generated_at);
+    return Number.isNaN(t) ? null : t;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether the national journal is owed: missing beside conference journals,
+ *  or written before the newest of them. */
+export function nationalOwed(
+  seasons: readonly Seasonish[],
+  dir: string,
+  national: string,
+): boolean {
+  const written = seasons
+    .map((s) => generatedAt(join(dir, s.file)))
+    .filter((t): t is number => t !== null);
+  if (written.length === 0) return false;
+  const path = join(dir, national);
+  if (!existsSync(path)) return true;
+  const own = generatedAt(path);
+  return own === null || Math.max(...written) > own;
+}
+
 interface UiSeason {
   key: string;
   collectedAt: string;
@@ -83,7 +112,16 @@ async function main(): Promise<number> {
     collectedAt: s.collectedAt,
   }));
   const keys = only.trim() ? onlyKeys(seasons, only) : staleKeys(seasons, dir);
-  process.stdout.write(`${dir}\t${keys.join(",")}\n`);
+  const first = (homeSeasons() as UiSeason[])[0];
+  const owed =
+    !only.trim() &&
+    first !== undefined &&
+    nationalOwed(
+      seasons,
+      dir,
+      `journal-${first.fixtures.season}-${first.fixtures.gender}-national.json`,
+    );
+  process.stdout.write(`${dir}\t${keys.join(",")}\t${owed ? "national" : ""}\n`);
   return 0;
 }
 

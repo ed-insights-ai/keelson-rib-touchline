@@ -9,8 +9,10 @@
 # (division x gender) it asks site/journal/stale.ts which conferences changed
 # since their journal, writes those with touchline-ui's own journal CLI
 # (generate, then the validator drops what the data cannot back), and then the
-# build's national journal, which reads the conference journals. A build with
-# nothing changed calls no model.
+# build's national journal, which reads the conference journals. A national
+# journal older than one of its conferences' (a run the budget stopped) is
+# written even when no conference changed. A build with nothing owed calls no
+# model.
 #
 # Environment:
 #   JOURNAL_DIVISIONS   default "d2 d1 d3"
@@ -68,18 +70,23 @@ for div in $divisions; do
       continue
     fi
     keys=$(printf '%s' "$line" | cut -f2)
-    if [ -z "$keys" ]; then
+    owed=$(printf '%s' "$line" | cut -f3)
+    if [ -z "$keys" ] && [ -z "$owed" ]; then
       echo "→ $div $gender: no conference changed; no journal written"
       continue
     fi
-    echo "→ $div $gender: $keys"
-    if ! bun run journal run --conference "$keys" --write \
-      --command "$here/gemini.ts" --model "$model" --concurrency "${JOURNAL_CONCURRENCY:-8}"; then
-      # A conference refused by the budget is deferred, not failed; one that
-      # failed for another reason in the same batch is still in the log above.
-      over_budget || failed=1
+    if [ -n "$keys" ]; then
+      echo "→ $div $gender: $keys"
+      if ! bun run journal run --conference "$keys" --write \
+        --command "$here/gemini.ts" --model "$model" --concurrency "${JOURNAL_CONCURRENCY:-8}"; then
+        # A conference refused by the budget is deferred, not failed; one that
+        # failed for another reason in the same batch is still in the log above.
+        over_budget || failed=1
+      fi
+      wrote="$wrote $div-$gender"
+    else
+      echo "→ $div $gender: no conference changed; the national journal is behind its conferences"
     fi
-    wrote="$wrote $div-$gender"
     over_budget && break
     if [ "${JOURNAL_NATIONAL:-true}" != false ]; then
       echo "→ $div $gender: national"

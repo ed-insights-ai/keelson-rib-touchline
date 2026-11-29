@@ -16,7 +16,7 @@ import {
   spentIn,
   usageOf,
 } from "../site/journal/gemini.ts";
-import { onlyKeys, sameMoment, staleKeys } from "../site/journal/stale.ts";
+import { nationalOwed, onlyKeys, sameMoment, staleKeys } from "../site/journal/stale.ts";
 import { type Call, markdown, summarize } from "../site/journal/usage.ts";
 
 const GEMINI = join(import.meta.dir, "..", "site", "journal", "gemini.ts");
@@ -104,7 +104,7 @@ describe("gemini.ts", () => {
 describe("gemini.ts as the journal's model command", () => {
   let server: ReturnType<typeof Bun.serve>;
   let calls = 0;
-  let mode: "capacity-then-answer" | "hang" = "capacity-then-answer";
+  let mode: "capacity-then-answer" | "hang" | "gateway" = "capacity-then-answer";
   const dir = mkdtempSync(join(tmpdir(), "journal-gemini-"));
   const seen: Record<string, unknown>[] = [];
   const headers: Headers[] = [];
@@ -120,6 +120,7 @@ describe("gemini.ts as the journal's model command", () => {
           await Bun.sleep(2000);
           return new Response("late", { status: 500 });
         }
+        if (mode === "gateway") return new Response("deadline", { status: 504 });
         if (calls === 1) return new Response("at capacity", { status: 503 });
         return Response.json({
           candidates: [
@@ -227,6 +228,20 @@ describe("gemini.ts as the journal's model command", () => {
     expect(got.every((l) => l.cost_kind === "reserve" && l.cost_usd === 0.75)).toBe(true);
     expect(spentIn(log)).toBeCloseTo(1.5, 10);
   });
+
+  test("a 504 is held like a timeout: reserved and asked again once", async () => {
+    mode = "gateway";
+    const log = join(dir, "gateway.jsonl");
+    const before = calls;
+    const [, err, code] = await run(log);
+    expect(code).toBe(1);
+    expect(err).toContain("HTTP 504");
+    expect(calls - before).toBe(2);
+    expect(lines(log).map((l) => [l.code, l.cost_kind])).toEqual([
+      [504, "reserve"],
+      [504, "reserve"],
+    ]);
+  });
 });
 
 describe("stale.ts", () => {
@@ -250,6 +265,26 @@ describe("stale.ts", () => {
       { key: "nsic", file: "journal-2026-men-nsic.json", collectedAt: "2026-11-24T14:30:00Z" },
     ];
     expect(staleKeys(seasons, dir)).toEqual(["psac", "cc", "nsic"]);
+  });
+
+  test("the national journal is owed when a conference journal is newer, or it is missing", () => {
+    const d = mkdtempSync(join(tmpdir(), "journal-national-"));
+    const seasons = ["gac", "psac"].map((key) => ({
+      key,
+      file: `journal-2026-men-${key}.json`,
+      collectedAt: "",
+    }));
+    const put = (name: string, at: string) =>
+      writeFileSync(join(d, name), JSON.stringify({ generated_at: at }));
+    const national = "journal-2026-men-national.json";
+    expect(nationalOwed(seasons, d, national)).toBe(false);
+    put("journal-2026-men-gac.json", "2026-11-26T15:00:00+00:00");
+    expect(nationalOwed(seasons, d, national)).toBe(true);
+    put(national, "2026-11-26T15:00:00Z");
+    expect(nationalOwed(seasons, d, national)).toBe(false);
+    put("journal-2026-men-psac.json", "2026-11-27T15:00:00+00:00");
+    expect(nationalOwed(seasons, d, national)).toBe(true);
+    rmSync(d, { recursive: true, force: true });
   });
 
   test("the same instant spelled two ways is the same collect", () => {

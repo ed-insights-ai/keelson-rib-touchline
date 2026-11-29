@@ -171,7 +171,7 @@ export const budgetFrom = (raw: string | undefined): number | null => {
 
 export class BudgetReached extends Error {}
 
-/** Timed-out attempts are asked again once at most: Google may have billed them. */
+/** Timed-out (and 504) attempts are asked again once at most: Google may have billed them. */
 const TIMEOUT_TRIES = 2;
 
 interface Asked {
@@ -241,9 +241,12 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
         cost_kind: "none",
       };
       const ms = () => Math.round(performance.now() - started);
-      let res: Response;
+      // The body is read inside the same guard: a reply cut off or late is a
+      // timeout or network failure like one that never started.
+      let status = 0;
+      let text = "";
       try {
-        res = await fetch(url, {
+        const res = await fetch(url, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -253,6 +256,8 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
           body: JSON.stringify(requestBody(prompt, t, ctx.thinking)),
           signal: AbortSignal.timeout(clientTimeout),
         });
+        status = res.status;
+        text = await res.text();
       } catch (err) {
         const e = err as Error;
         const timedOut = e.name === "TimeoutError" || e.name === "AbortError";
@@ -260,15 +265,22 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
         record(ctx, {
           ...row,
           status: timedOut ? "timeout" : "network",
-          code: null,
+          code: status || null,
           ms: ms(),
           ...(timedOut ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {}),
         });
         if (timedOut && ++timeouts >= TIMEOUT_TRIES) throw new Error(last);
         continue;
       }
-      if (res.ok) {
-        const reply = (await res.json()) as Reply;
+      let reply: Reply | null = null;
+      if (status >= 200 && status < 300) {
+        try {
+          reply = JSON.parse(text) as Reply;
+        } catch {
+          last = `HTTP ${status}: the reply was not JSON`;
+        }
+      }
+      if (reply !== null) {
         const usage = usageOf(reply);
         const served = servedTier(reply);
         const priced = served.tier ?? t;
@@ -279,7 +291,7 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
           tier_reported: served.tier !== null,
           served_as: served.raw,
           status: "ok",
-          code: res.status,
+          code: status,
           ms: ms(),
           finish: reply.candidates?.[0]?.finishReason ?? null,
           ...usage,
@@ -291,12 +303,23 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
         }
         return { reply };
       }
-      last = `HTTP ${res.status}: ${(await res.text()).slice(0, 400)}`;
-      // A 504 may mean Google worked until its deadline; it is not known to be free.
-      const reserve =
-        res.status === 504 ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {};
-      record(ctx, { ...row, status: "http", code: res.status, ms: ms(), ...reserve });
-      if (!retryable(res.status)) throw new Error(last);
+      if (status < 200 || status >= 300) last = `HTTP ${status}: ${text.slice(0, 400)}`;
+      // A 504 may mean Google worked until its deadline, and an unreadable 200
+      // was answered: neither is known to be free, so each is held like a
+      // timeout, reserved and asked again once at most.
+      const billable = status === 504 || (status >= 200 && status < 300);
+      record(ctx, {
+        ...row,
+        status: "http",
+        code: status,
+        ms: ms(),
+        ...(billable ? { cost_usd: ctx.reserve, cost_kind: "reserve" as const } : {}),
+      });
+      if (billable) {
+        if (++timeouts >= TIMEOUT_TRIES) throw new Error(last);
+        continue;
+      }
+      if (!retryable(status)) throw new Error(last);
     }
     if (t === "flex" && tiers.length > 1) {
       process.stderr.write(`flex refused every try (${last}); asking standard once\n`);
