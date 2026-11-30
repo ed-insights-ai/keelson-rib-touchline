@@ -255,7 +255,10 @@ async function ask(prompt: string, ctx: Ctx): Promise<Asked> {
           },
           body: JSON.stringify(requestBody(prompt, t, ctx.thinking)),
           signal: AbortSignal.timeout(clientTimeout),
-        });
+          // Bun gives up on a quiet connection after five minutes whatever
+          // the signal says; a long answer is quiet for longer than that.
+          timeout: false,
+        } as RequestInit);
         status = res.status;
         text = await res.text();
       } catch (err) {
