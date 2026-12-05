@@ -205,6 +205,39 @@ again with `aws ec2 start-instances --instance-ids {id}`. Its setup log is
 `/var/log/touchline-runner-setup.log`, read through Systems Manager; no
 inbound port is open.
 
+**A presto job that ends in "The runner has received a shutdown signal"**
+while the same runner goes on to take the next job was restarted, not
+stopped: the idle stop powers the machine off, and a machine powering off
+takes no more work. The usual cause is a package upgrade (the daily upgrade
+timer catches up soon after each start) whose needrestart pass restarted the
+runner service. A machine built from the current setup script has needrestart
+set to list only. A machine built before that change (the setup script runs
+on first boot only, and Terraform ignores edits to it) takes the setting
+once, while it is running:
+
+```bash
+export AWS_PROFILE=touchline
+id=$(terraform output -raw presto_runner_instance_id)   # in infra/bootstrap
+aws ec2 start-instances --instance-ids "$id"            # if it is stopped; it idles off after 15 minutes
+cat > /tmp/runner-no-restart.sh <<'EOF'
+journalctl --no-pager -o short-iso --since '-3 days' -u 'actions.runner.*' \
+  -u apt-daily-upgrade.service -u unattended-upgrades.service |
+  grep -i -E 'stop|start|restart|upgrade' | tail -40
+grep -h -i restart /var/log/unattended-upgrades/*.log 2>/dev/null | tail -20
+install -d /etc/needrestart/conf.d
+echo "\$nrconf{restart} = 'l';" > /etc/needrestart/conf.d/touchline.conf
+cat /etc/needrestart/conf.d/touchline.conf
+EOF
+cmd=$(aws ssm send-command --region us-east-1 --document-name AWS-RunShellScript \
+  --instance-ids "$id" --parameters "$(jq -Rs '{commands: [.]}' /tmp/runner-no-restart.sh)" \
+  --query Command.CommandId --output text)
+sleep 10; aws ssm get-command-invocation --region us-east-1 --command-id "$cmd" --instance-id "$id" \
+  --query StandardOutputContent --output text
+```
+
+The journal and upgrade lines show what restarted the runner; the last line
+reads `$nrconf{restart} = 'l';`.
+
 After the season, set `presto_runner = false` in `terraform.tfvars` and apply:
 the instance, its network and its address are destroyed and cost nothing.
 GitHub forgets a runner it has not seen for 14 days, so the next season starts
