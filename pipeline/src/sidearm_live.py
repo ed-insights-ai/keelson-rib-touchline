@@ -434,6 +434,16 @@ def _validators_apply(
         # template the season URL serves: a 304 there would reuse the
         # archived roster unchecked.
         return False
+    if state.outcome_state != STATE_COMPLETE:
+        # An unfilled template archived before the split-slug fallback (an
+        # empty outcome under the season URL) would be vouched for by a 304
+        # and never reach the fallback; the full fetch must run.  A page
+        # that held rows is never the template, so only these are read.
+        try:
+            if _unfilled_title(state.read_html()):
+                return False
+        except OSError:
+            return False
     if kind != LAYER_SCHEDULE:
         return True
     if state.final_url != requested_url and _canonical_schedule(state.final_url):

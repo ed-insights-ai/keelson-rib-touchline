@@ -5485,3 +5485,35 @@ def test_split_slug_validators_are_not_sent_to_the_season_url(tmp_path) -> None:
 
     assert session.get.call_args_list[0].kwargs.get("headers") is None
     assert fetched.unchanged
+
+
+def test_an_archived_template_is_fetched_again_not_vouched_for_by_a_304(
+    tmp_path,
+) -> None:
+    """A data home that archived the season URL's unfilled template before
+    the split-slug fallback existed must not keep it on a 304: no
+    validators ride the request, and the split slug's roster is read."""
+    from dataclasses import replace
+
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    state = replace(
+        _archived(tmp_path, _TEMPLATE_ROSTER, requested=season_url, final=season_url),
+        outcome_state="empty",
+        outcome_count=0,
+    )
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _SPLIT_ROSTER),
+    ]
+
+    fetched = fetch_published_page_conditional(
+        session, season_url, 2026, "roster", state=state, want_validators=True
+    )
+
+    assert session.get.call_args_list[0].kwargs.get("headers") is None
+    assert not fetched.unchanged
+    assert fetched.page is not None and fetched.page.html == _SPLIT_ROSTER
