@@ -269,6 +269,32 @@ def _season_in_title(html: str, kind: str) -> int | None:
 
 TITLE_WORDS = {LAYER_STATS: "statistic"}
 
+_TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.I)
+
+
+def split_season_url(page: PublishedPage, year: int, kind: str) -> str | None:
+    """The ``/{kind}/{year}-{yy}`` URL to read when ``/{kind}/{year}`` served
+    the skin's unfilled template, or nothing.
+
+    The Nuxt skin finds a season by its title.  A site that titles its fall
+    season "2026-27" has no season "2026", and ``/roster/2026`` answers 200
+    with the template itself, its title still the literal "@season Women's
+    Soccer Roster" and no players (ttusports.com women's soccer, measured
+    2026-12-06; ``/roster/2026-27`` serves the 29-player roster).  That page
+    proves nothing, but its path names the year, so the season proof would
+    pass it and the layer would read as empty.  Only that placeholder sends
+    the fetch to the split slug, whose path and title then prove the season
+    as any other page's do.
+    """
+    match = _TITLE.search(page.html)
+    if match is None or "@season" not in match.group(1):
+        return None
+    parsed = urlparse(page.final_url)
+    path = parsed.path.rstrip("/")
+    if not path.endswith(f"/{kind}/{year}"):
+        return None
+    return parsed._replace(path=f"{path}-{(year + 1) % 100:02d}").geturl()
+
 
 def assert_served_season(page: PublishedPage, year: int, kind: str) -> None:
     """Reject a silent redirect or fallback to another season.
@@ -438,6 +464,21 @@ def fetch_published_page_conditional(
         ) from exc
     assert_served_body(response, year=year, kind=kind, url=requested_url)
     page = PublishedPage(requested_url, response.url, response.text)
+    split_url = split_season_url(page, year, kind)
+    if split_url is not None:
+        # The site titles the season "2026-27", so "/roster/2026" names no
+        # season and the skin renders its empty template; the split slug
+        # addresses the season itself.
+        try:
+            response = session.get(split_url, timeout=30)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise LiveCollectionError(
+                f"[{year}] failed to fetch {kind} page {split_url}: {exc}",
+                status=http_status(exc),
+            ) from exc
+        assert_served_body(response, year=year, kind=kind, url=split_url)
+        page = PublishedPage(requested_url, response.url, response.text)
     if kind == LAYER_SCHEDULE:
         canonical = season_schedule_redirect(page, year)
         if canonical is not None:
