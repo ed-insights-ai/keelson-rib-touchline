@@ -58,6 +58,17 @@ EOF
 systemctl daemon-reload
 systemctl enable --now touchline-idle-stop.timer
 
+# Package updates never restart the runner mid-job. The machine is off most of
+# the day, so Ubuntu's persistent apt-daily-upgrade timer catches up soon after
+# each start, while the presto jobs run; on 24.04 needrestart then restarts
+# every service an upgraded library touches, the runner's included, and the
+# runner cancels its job ("received a shutdown signal"). List only: the
+# upgrade still installs, and the next start, the next day, loads it.
+install -d /etc/needrestart/conf.d
+cat > /etc/needrestart/conf.d/touchline.conf <<'EOF'
+$nrconf{restart} = 'l';
+EOF
+
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q curl jq tar git ca-certificates unzip
