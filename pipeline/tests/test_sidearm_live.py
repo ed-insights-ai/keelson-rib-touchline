@@ -5445,3 +5445,43 @@ def test_only_the_unfilled_template_at_a_season_url_sends_the_fetch_on() -> None
         )
         == "https://example.test/sports/womens-soccer/roster/2026-27"
     )
+
+
+def test_a_split_slug_also_serving_the_template_is_refused() -> None:
+    """When the split slug serves the unfilled template too, no season is
+    proven: the layer is refused, never recorded as an empty roster."""
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _TEMPLATE_ROSTER),
+    ]
+
+    with pytest.raises(LiveCollectionError, match="unfilled @season template"):
+        fetch_published_page_conditional(session, season_url, 2026, "roster")
+
+
+def test_split_slug_validators_are_not_sent_to_the_season_url(tmp_path) -> None:
+    """Validators stored from ``/roster/2026-27`` vouch for that page, not
+    the template ``/roster/2026`` serves, so they stay home; an unchanged
+    split roster is still recognised by its content."""
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    state = _archived(tmp_path, _SPLIT_ROSTER, requested=season_url, final=split_url)
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _SPLIT_ROSTER),
+    ]
+
+    fetched = fetch_published_page_conditional(
+        session, season_url, 2026, "roster", state=state, want_validators=True
+    )
+
+    assert session.get.call_args_list[0].kwargs.get("headers") is None
+    assert fetched.unchanged
