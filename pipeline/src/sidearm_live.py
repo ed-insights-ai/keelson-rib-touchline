@@ -1129,7 +1129,11 @@ def assert_schedule_proven(
 # "RV/- Auburn").
 _RANK_VALUE = r"(?:rv|nr|t-\d{1,2}|\d{1,2}[a-z]?)"
 _RANK_MARKER = r"(?:#|no\.?)?"
-_RANK_BRACKETED = rf"{_RANK_MARKER}\s*{_RANK_VALUE}(?:[-\s]*seed)?"
+# A bracketed seed may be printed as an ordinal (measured "(6th Seed) No. 17
+# Cornell" on herdzone.com 2026, game 11960, the College Cup semifinal, filed
+# as no-17-cornell: the bracket held "6th", which no value matched, so the
+# whole prefix was left on the name).
+_RANK_BRACKETED = rf"{_RANK_MARKER}\s*(?:\d{{1,2}}(?:st|nd|rd|th)|{_RANK_VALUE})(?:[-\s]*seed(?:ed)?)?"
 _RANK_TOKEN = (
     r"(?:"
     rf"\(\s*{_RANK_BRACKETED}\s*\)|\[\s*{_RANK_BRACKETED}\s*\]"

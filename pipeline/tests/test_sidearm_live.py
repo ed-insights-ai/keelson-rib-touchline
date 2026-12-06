@@ -3501,6 +3501,10 @@ def test_a_division_seed_is_a_rank_prefix() -> None:
         # (cbulancers.com 2024 game 16258).
         ("No. 23/-- Seattle", "Seattle"),
         ("#2 Seeded UCLA", "UCLA"),
+        # A bracketed ordinal seed before a poll rank (herdzone.com 2026
+        # game 11960, the College Cup semifinal, filed as no-17-cornell).
+        ("(6th Seed) No. 17 Cornell", "Cornell"),
+        ("(2nd seed) #4 Wake Forest", "Wake Forest"),
         # Real names that lead with a numeral, a letter-dash, or a dash keep
         # every character: a token must end in whitespace and a dash only
         # follows a rank.
