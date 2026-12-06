@@ -28856,12 +28856,12 @@
       "provenance": {
         "nickname": {
           "source": "schools.toml mascot, as the site names itself",
-          "url": "https://www.ttusports.com/sports/wsoc",
+          "url": "https://ttusports.com/sports/womens-soccer",
           "accessed": "2026-11-20"
         },
         "abbreviation": {
           "source": "schools.toml abbreviation, the site's own short form",
-          "url": "https://www.ttusports.com/sports/wsoc",
+          "url": "https://ttusports.com/sports/womens-soccer",
           "accessed": "2026-11-20"
         },
         "city": {

@@ -5368,3 +5368,152 @@ def test_the_served_current_schedule_stands_even_with_spring_dates() -> None:
     )
     url = "https://example.test/sports/womens-soccer/schedule/2026"
     assert season_schedule_redirect(PublishedPage(url, url, page), 2026) is None
+
+
+_TEMPLATE_ROSTER = (
+    "<html><head><title>@season Women's Soccer Roster - Example</title></head>"
+    "<body><div class='s-person-card'></div></body></html>"
+)
+_SPLIT_ROSTER = (
+    "<html><head><title>2026-27 Women's Soccer Roster - Example</title></head>"
+    "<body><div class='s-person-card'>Alpha</div></body></html>"
+)
+
+
+def test_a_season_url_serving_the_unfilled_template_reads_the_split_slug() -> None:
+    """Measured 2026-12-06 on ttusports.com women's soccer: the site titles
+    its fall season "2026-27", so ``/roster/2026`` answers 200 with the
+    skin's template ("@season Women's Soccer Roster", no players) while
+    ``/roster/2026-27`` serves the roster.  The collector must read the
+    split slug, not record an empty roster the season proof let through."""
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _SPLIT_ROSTER),
+    ]
+
+    fetched = fetch_published_page_conditional(session, season_url, 2026, "roster")
+
+    assert session.get.call_args_list[1].args[0] == split_url
+    assert fetched.page is not None
+    assert fetched.page.final_url == split_url
+    assert fetched.page.requested_url == season_url
+    assert fetched.page.html == _SPLIT_ROSTER
+
+
+def test_a_split_slug_serving_another_season_is_refused() -> None:
+    """The split slug proves its season like any page: one titled for
+    another year is refused, never collected as the requested season."""
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _SPLIT_ROSTER.replace("2026-27", "2025-26")),
+    ]
+
+    with pytest.raises(LiveCollectionError):
+        fetch_published_page_conditional(session, season_url, 2026, "roster")
+
+
+def test_only_the_unfilled_template_at_a_season_url_sends_the_fetch_on() -> None:
+    from src.sidearm_live import split_season_url
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    canonical = "https://example.test/sports/womens-soccer/roster"
+    assert (
+        split_season_url(
+            PublishedPage(season_url, season_url, _SPLIT_ROSTER), 2026, "roster"
+        )
+        is None
+    )
+    assert (
+        split_season_url(
+            PublishedPage(canonical, canonical, _TEMPLATE_ROSTER), 2026, "roster"
+        )
+        is None
+    )
+    assert (
+        split_season_url(
+            PublishedPage(season_url, season_url, _TEMPLATE_ROSTER), 2026, "roster"
+        )
+        == "https://example.test/sports/womens-soccer/roster/2026-27"
+    )
+
+
+def test_a_split_slug_also_serving_the_template_is_refused() -> None:
+    """When the split slug serves the unfilled template too, no season is
+    proven: the layer is refused, never recorded as an empty roster."""
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _TEMPLATE_ROSTER),
+    ]
+
+    with pytest.raises(LiveCollectionError, match="unfilled @season template"):
+        fetch_published_page_conditional(session, season_url, 2026, "roster")
+
+
+def test_split_slug_validators_are_not_sent_to_the_season_url(tmp_path) -> None:
+    """Validators stored from ``/roster/2026-27`` vouch for that page, not
+    the template ``/roster/2026`` serves, so they stay home; an unchanged
+    split roster is still recognised by its content."""
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    state = _archived(tmp_path, _SPLIT_ROSTER, requested=season_url, final=split_url)
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _SPLIT_ROSTER),
+    ]
+
+    fetched = fetch_published_page_conditional(
+        session, season_url, 2026, "roster", state=state, want_validators=True
+    )
+
+    assert session.get.call_args_list[0].kwargs.get("headers") is None
+    assert fetched.unchanged
+
+
+def test_an_archived_template_is_fetched_again_not_vouched_for_by_a_304(
+    tmp_path,
+) -> None:
+    """A data home that archived the season URL's unfilled template before
+    the split-slug fallback existed must not keep it on a 304: no
+    validators ride the request, and the split slug's roster is read."""
+    from dataclasses import replace
+
+    from src.sidearm_live import fetch_published_page_conditional
+
+    season_url = "https://example.test/sports/womens-soccer/roster/2026"
+    split_url = "https://example.test/sports/womens-soccer/roster/2026-27"
+    state = replace(
+        _archived(tmp_path, _TEMPLATE_ROSTER, requested=season_url, final=season_url),
+        outcome_state="empty",
+        outcome_count=0,
+    )
+    session = MagicMock()
+    session.get.side_effect = [
+        _served(season_url, _TEMPLATE_ROSTER),
+        _served(split_url, _SPLIT_ROSTER),
+    ]
+
+    fetched = fetch_published_page_conditional(
+        session, season_url, 2026, "roster", state=state, want_validators=True
+    )
+
+    assert session.get.call_args_list[0].kwargs.get("headers") is None
+    assert not fetched.unchanged
+    assert fetched.page is not None and fetched.page.html == _SPLIT_ROSTER

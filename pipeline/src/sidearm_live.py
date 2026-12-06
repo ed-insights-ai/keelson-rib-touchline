@@ -269,6 +269,48 @@ def _season_in_title(html: str, kind: str) -> int | None:
 
 TITLE_WORDS = {LAYER_STATS: "statistic"}
 
+_TITLE = re.compile(r"<title[^>]*>([^<]*)</title>", re.I)
+
+
+def _unfilled_title(html: str) -> bool:
+    """Whether the page's title still holds the skin's ``@season`` placeholder."""
+    match = _TITLE.search(html)
+    return match is not None and "@season" in match.group(1)
+
+
+def _split_season_of(url: str, season_url: str) -> bool:
+    """Whether ``url`` is ``season_url``'s split slug (``/2026`` -> ``/2026-27``)."""
+    path = urlparse(url).path.rstrip("/")
+    season_path = urlparse(season_url).path.rstrip("/")
+    match = re.search(r"/(\d{4})$", season_path)
+    if match is None:
+        return False
+    year = int(match.group(1))
+    return path == f"{season_path}-{(year + 1) % 100:02d}"
+
+
+def split_season_url(page: PublishedPage, year: int, kind: str) -> str | None:
+    """The ``/{kind}/{year}-{yy}`` URL to read when ``/{kind}/{year}`` served
+    the skin's unfilled template, or nothing.
+
+    The Nuxt skin finds a season by its title.  A site that titles its fall
+    season "2026-27" has no season "2026", and ``/roster/2026`` answers 200
+    with the template itself, its title still the literal "@season Women's
+    Soccer Roster" and no players (ttusports.com women's soccer, measured
+    2026-12-06; ``/roster/2026-27`` serves the 29-player roster).  That page
+    proves nothing, but its path names the year, so the season proof would
+    pass it and the layer would read as empty.  Only that placeholder sends
+    the fetch to the split slug, whose path and title then prove the season
+    as any other page's do.
+    """
+    if not _unfilled_title(page.html):
+        return None
+    parsed = urlparse(page.final_url)
+    path = parsed.path.rstrip("/")
+    if not path.endswith(f"/{kind}/{year}"):
+        return None
+    return parsed._replace(path=f"{path}-{(year + 1) % 100:02d}").geturl()
+
 
 def assert_served_season(page: PublishedPage, year: int, kind: str) -> None:
     """Reject a silent redirect or fallback to another season.
@@ -385,6 +427,23 @@ def _validators_apply(
     archived before the redirect existed): the full fetch must run so the
     canonical schedule is read.
     """
+    if state.final_url != requested_url and _split_season_of(
+        state.final_url, requested_url
+    ):
+        # Validators stored from the split-slug page vouch for it, not the
+        # template the season URL serves: a 304 there would reuse the
+        # archived roster unchecked.
+        return False
+    if state.outcome_state != STATE_COMPLETE:
+        # An unfilled template archived before the split-slug fallback (an
+        # empty outcome under the season URL) would be vouched for by a 304
+        # and never reach the fallback; the full fetch must run.  A page
+        # that held rows is never the template, so only these are read.
+        try:
+            if _unfilled_title(state.read_html()):
+                return False
+        except OSError:
+            return False
     if kind != LAYER_SCHEDULE:
         return True
     if state.final_url != requested_url and _canonical_schedule(state.final_url):
@@ -438,6 +497,26 @@ def fetch_published_page_conditional(
         ) from exc
     assert_served_body(response, year=year, kind=kind, url=requested_url)
     page = PublishedPage(requested_url, response.url, response.text)
+    split_url = split_season_url(page, year, kind)
+    if split_url is not None:
+        # The site titles the season "2026-27", so "/roster/2026" names no
+        # season and the skin renders its empty template; the split slug
+        # addresses the season itself.
+        try:
+            response = session.get(split_url, timeout=30)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise LiveCollectionError(
+                f"[{year}] failed to fetch {kind} page {split_url}: {exc}",
+                status=http_status(exc),
+            ) from exc
+        assert_served_body(response, year=year, kind=kind, url=split_url)
+        page = PublishedPage(requested_url, response.url, response.text)
+        if _unfilled_title(page.html):
+            raise LiveCollectionError(
+                f"[{year}] neither {requested_url} nor {split_url} names a {kind} "
+                "season: both serve the unfilled @season template"
+            )
     if kind == LAYER_SCHEDULE:
         canonical = season_schedule_redirect(page, year)
         if canonical is not None:
