@@ -1514,6 +1514,71 @@ def test_stats_parser_reads_both_tables_and_skips_the_totals() -> None:
     assert (dean["shutouts"], dean["shots_faced"]) == (5, 97)
 
 
+_UNLINKED_STATS = """<html><head><title>2026 Men's Soccer Cumulative Statistics - Example</title></head><body>
+<table><caption class="hide">Individual Overall Offensive Statistics</caption>
+<thead><tr><th>#</th><th>Player</th><th>GP</th><th>G</th></tr></thead>
+<tbody>
+<tr><td class="hide-on-medium-down" data-sort="9">9</td>
+<td class="text-no-wrap" scope="row">
+<span class="hide-on-medium-down">Varga, Teo</span>
+<button type="button" class="hide-on-large"><span class="mobile-jersey-number">9</span>Varga, Teo</button>
+</td><td data-label="GP" class="text-center">16</td><td data-label="G" class="text-center">11</td>
+<td class="hide-on-large">&nbsp;</td></tr>
+<tr><td class="hide-on-medium-down" data-sort="4">4</td>
+<td class="text-no-wrap" scope="row">
+<span class="hide-on-medium-down">Okafor, Remi</span>
+<button type="button" class="hide-on-large"><span class="mobile-jersey-number">4</span>Okafor, Remi</button>
+</td><td data-label="GP" class="text-center">2</td><td data-label="G" class="text-center">0</td>
+<td class="hide-on-large">&nbsp;</td></tr>
+</tbody>
+<tfoot>
+<tr><td></td><td class="text-no-wrap" scope="row">Total</td><td data-label="GP">16</td><td data-label="G">28</td></tr>
+<tr><td></td><td class="text-no-wrap" scope="row">Opponent</td><td data-label="GP">16</td><td data-label="G">23</td></tr>
+</tfoot></table>
+<table><caption class="hide">Individual Overall Goalkeeping Statistics</caption>
+<tbody>
+<tr><td class="hide-on-medium-down">30</td>
+<td class="text-no-wrap">
+Lind, Arno
+<button type="button" class="hide-on-large"><span class="mobile-jersey-number">30</span>Lind, Arno</button>
+</td><td data-label="GP" class="text-center">1</td><td data-label="GA" class="text-center">2</td>
+<td class="hide-on-large">&nbsp;</td></tr>
+</tbody>
+<tfoot><tr><td></td><td class="text-no-wrap">Opponents</td><td data-label="GP">16</td><td data-label="GA">28</td></tr></tfoot>
+</table></body></html>"""
+
+
+def test_a_stats_page_not_linked_to_its_roster_still_names_every_player() -> None:
+    from src.sidearm_live import parse_stats_page
+
+    players, keepers = parse_stats_page(
+        _UNLINKED_STATS, page_url="https://example.test/sports/mens-soccer/stats/2026"
+    )
+    assert [(p["name"], p["number"], p["goals"]) for p in players] == [
+        ("Teo Varga", "9", 11),
+        ("Remi Okafor", "4", 0),
+    ]
+    assert all("player_id" not in p and "bio_url" not in p for p in players)
+    assert [(k["name"], k["number"], k["goals_against"]) for k in keepers] == [
+        ("Arno Lind", "30", 2)
+    ]
+
+
+def test_unlinked_rows_are_ignored_when_the_table_links_its_players() -> None:
+    from src.sidearm_live import parse_stats_page
+
+    html = _stats_html().replace(
+        "</table>",
+        '<tbody><tr><td>99</td><td class="text-no-wrap">Stray, Row</td>'
+        '<td data-label="GP">1</td></tr></tbody></table>',
+        1,
+    )
+    players, _ = parse_stats_page(
+        html, page_url="https://example.test/sports/mens-soccer/stats/2019"
+    )
+    assert [p["name"] for p in players] == ["Jake Simpson"]
+
+
 def test_a_stats_page_serving_another_season_is_refused() -> None:
     """The wrapper check is the whole stats guard — the page is fully
     server-rendered, so a canonicalised year shows up in the title."""
@@ -1749,6 +1814,24 @@ def test_a_boxscore_for_another_date_is_refused_by_name() -> None:
     with pytest.raises(LiveCollectionError) as refused:
         assert_served_match(page, 2025, dict(_OT_FIXTURE))
     assert "2025-09-06" in str(refused.value) and "2025-09-07" in str(refused.value)
+
+
+def test_a_boxscore_titled_only_by_its_og_title_is_proved_by_it() -> None:
+    from src.sidearm_live import assert_served_match
+
+    og = (
+        '<meta property="og:title" content="Men\'s Soccer vs Union (TN) on '
+        '9/6/2025 - Box Score" />'
+    )
+    html = f"<html><head><title>Example University Athletics</title>{og}</head></html>"
+    url = "https://example.test/stats/2025/union/boxscore/14824"
+    assert_served_match(PublishedPage(url, url, html), 2025, dict(_OT_FIXTURE))
+    wrong_day = html.replace("9/6/2025", "9/7/2025")
+    with pytest.raises(LiveCollectionError, match="served the match of 2025-09-07"):
+        assert_served_match(PublishedPage(url, url, wrong_day), 2025, dict(_OT_FIXTURE))
+    untitled = "<html><head><title>Example University Athletics</title></head></html>"
+    with pytest.raises(LiveCollectionError, match="does not title itself a box score"):
+        assert_served_match(PublishedPage(url, url, untitled), 2025, dict(_OT_FIXTURE))
 
 
 def test_a_covid_season_boxscore_dated_the_following_spring_is_accepted() -> None:
