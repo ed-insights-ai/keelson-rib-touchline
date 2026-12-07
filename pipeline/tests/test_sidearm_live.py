@@ -1564,6 +1564,19 @@ def test_a_stats_page_not_linked_to_its_roster_still_names_every_player() -> Non
     ]
 
 
+def test_unlinked_namesakes_with_different_shirts_stay_two_players() -> None:
+    from src.sidearm_live import parse_stats_page
+
+    html = _UNLINKED_STATS.replace("Okafor, Remi", "Varga, Teo")
+    players, _ = parse_stats_page(
+        html, page_url="https://example.test/sports/mens-soccer/stats/2026"
+    )
+    assert [(p["name"], p["number"]) for p in players] == [
+        ("Teo Varga", "9"),
+        ("Teo Varga", "4"),
+    ]
+
+
 def test_unlinked_rows_are_ignored_when_the_table_links_its_players() -> None:
     from src.sidearm_live import parse_stats_page
 

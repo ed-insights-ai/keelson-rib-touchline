@@ -4887,7 +4887,9 @@ def parse_stats_page(
                     player_id = ""
                     published = _unlinked_stats_name(row)
                     name = _stats_player_name(published) if published else ""
-                    key = f"name:{published}"
+                    shirt = row.find("td")
+                    shirt_text = shirt.get_text(strip=True) if shirt is not None else ""
+                    key = f"name:{shirt_text}:{published}"
                 else:
                     continue
                 if not name or key in seen:
