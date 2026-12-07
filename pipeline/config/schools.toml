@@ -19976,6 +19976,9 @@ years        = [2022, 2023, 2024, 2025, 2026]
 scraper      = "sidearm"
 data_status  = "unverified"
 enabled      = true
+# Dec 6 2026: two GitHub-hosted collects in a row got /sorry.ashx 500s on the women's
+# schedule page while the same page served a home browser whole; collect from the AWS runner.
+fixed_address = true
 city         = "Hamilton, N.Y."
 city_source  = "https://colgateathletics.com/sports/mens-soccer/schedule (schedule page home rows print \"Hamilton, N.Y.\", Beyer-Small '76 Field; 9 of 9 home rows) (read 2026-11-15) (the men's stanza's reading; the women's page: https://colgateathletics.com/sports/womens-soccer/schedule/2026 (home rows print \"Hamilton, N.Y.\"; 22 home rows) (read 2026-11-20))"
 identity_accessed = "2026-11-20"
