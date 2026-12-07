@@ -69,7 +69,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
 
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString, Tag
 from urllib3.util.retry import Retry
 
 from src.config import DeclaredStranger, SchoolConfig, programme_slug
@@ -4709,6 +4709,42 @@ def _stats_player_name(published: str) -> str:
     )
 
 
+_STATS_FOOTER_NAMES = frozenset(
+    {"total", "totals", "opponent", "opponents", "team", "tm"}
+)
+
+
+def _unlinked_stats_name(row: Tag) -> str:
+    """The published name on a stats body row that carries no player anchor.
+
+    Only ``tbody`` rows count, and the name cell is the ``text-no-wrap`` cell
+    the anchored skin also uses; its visible ``span`` wins over the mobile
+    button that repeats the jersey number.  Total, Opponent(s) and Team rows
+    are the table's own sums, never players.
+    """
+    if (
+        row.find_parent("tbody") is None
+        or row.find("td", attrs={"data-label": True}) is None
+    ):
+        return ""
+    cell = row.find("td", class_="text-no-wrap")
+    if cell is None:
+        return ""
+    span = cell.find("span", class_="hide-on-medium-down")
+    if span is not None:
+        text = span.get_text(" ", strip=True)
+    else:
+        text = " ".join(
+            str(part).strip()
+            for part in cell.children
+            if isinstance(part, NavigableString) and str(part).strip()
+        )
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text or text.casefold() in _STATS_FOOTER_NAMES:
+        return ""
+    return text
+
+
 def _parse_nuxt_stats(
     html: str, *, page_url: str
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]] | None:
@@ -4837,15 +4873,28 @@ def parse_stats_page(
                 continue
             out: list[dict[str, object]] = []
             seen: set[str] = set()
+            # A site whose stats are not linked to its roster prints every
+            # row without the player anchor (LIU men, Dec 2026, on some days
+            # and not others); the body rows still name each player.
+            linked = table.find("a", attrs={"data-player-id": True}) is not None
             for row in table.find_all("tr"):
                 anchor = row.find("a", attrs={"data-player-id": True})
-                if anchor is None:
+                if anchor is not None:
+                    player_id = str(anchor.get("data-player-id") or "").strip()
+                    name = _stats_player_name(anchor.get_text(" ", strip=True))
+                    key = player_id
+                elif not linked:
+                    player_id = ""
+                    published = _unlinked_stats_name(row)
+                    name = _stats_player_name(published) if published else ""
+                    shirt = row.find("td")
+                    shirt_text = shirt.get_text(strip=True) if shirt is not None else ""
+                    key = f"name:{shirt_text}:{published}"
+                else:
                     continue
-                player_id = str(anchor.get("data-player-id") or "").strip()
-                name = _stats_player_name(anchor.get_text(" ", strip=True))
-                if not name or player_id in seen:
+                if not name or key in seen:
                     continue
-                seen.add(player_id)
+                seen.add(key)
                 cells = {
                     str(cell.get("data-label")): cell.get_text(" ", strip=True)
                     for cell in row.find_all("td")
@@ -4954,8 +5003,16 @@ def boxscore_links(schedule_html: str, base_url: str) -> dict[str, str]:
 
 
 def _title_box_date(html: str) -> tuple[str | None, str]:
-    title = BeautifulSoup(html, "lxml").title
+    soup = BeautifulSoup(html, "lxml")
+    title = soup.title
     text = title.get_text(" ") if title is not None else ""
+    if not re.search(r"box\s*score", text, re.I):
+        # Some sites title every page with the school's name alone (LIU,
+        # Dec 2026) and publish the box score's own title only as og:title.
+        og = soup.find("meta", attrs={"property": "og:title"})
+        og_text = str(og.get("content") or "") if og is not None else ""
+        if re.search(r"box\s*score", og_text, re.I):
+            text = og_text
     match = re.search(r"\bon\s+(\d{1,2})/(\d{1,2})/(\d{4})", text)
     if not match:
         return None, text
