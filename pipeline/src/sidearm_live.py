@@ -5009,7 +5009,9 @@ def _title_box_date(html: str) -> tuple[str | None, str]:
     if not re.search(r"box\s*score", text, re.I):
         # Some sites title every page with the school's name alone (LIU,
         # Dec 2026) and publish the box score's own title only as og:title.
-        og = soup.find("meta", attrs={"property": "og:title"})
+        og = soup.find("meta", attrs={"property": "og:title"}) or soup.find(
+            "meta", attrs={"name": "og:title"}
+        )
         og_text = str(og.get("content") or "") if og is not None else ""
         if re.search(r"box\s*score", og_text, re.I):
             text = og_text

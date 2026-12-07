@@ -1842,6 +1842,9 @@ def test_a_boxscore_titled_only_by_its_og_title_is_proved_by_it() -> None:
     wrong_day = html.replace("9/6/2025", "9/7/2025")
     with pytest.raises(LiveCollectionError, match="served the match of 2025-09-07"):
         assert_served_match(PublishedPage(url, url, wrong_day), 2025, dict(_OT_FIXTURE))
+    # The served HTML names it with name=, not property= (LIU, Dec 2026).
+    by_name = html.replace('property="og:title"', 'name="og:title"')
+    assert_served_match(PublishedPage(url, url, by_name), 2025, dict(_OT_FIXTURE))
     untitled = "<html><head><title>Example University Athletics</title></head></html>"
     with pytest.raises(LiveCollectionError, match="does not title itself a box score"):
         assert_served_match(PublishedPage(url, url, untitled), 2025, dict(_OT_FIXTURE))
