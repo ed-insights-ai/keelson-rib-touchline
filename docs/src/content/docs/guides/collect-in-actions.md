@@ -20,7 +20,8 @@ and the parity check compares `shadow` with `main`.
 1. **Plan.** For every level in the one levels list (`src/levels.ts`, the same
    list as `divisions` in `infra/main/variables.tf`; a test holds them
    together) and each gender, the conferences with a member this season
-   resolve from membership (`bin/resolve-membership.ts`, as the cadence does),
+   resolve from membership (`pipeline/src/membership.py`; a test holds it to the
+   cadence's `bin/resolve-membership.ts`),
    and each conference's programmes with them. A level with no conference yet
    (d3 today) gets no job. Each season unit is routed:
    - **presto** when any of its programmes collects through PrestoSports,

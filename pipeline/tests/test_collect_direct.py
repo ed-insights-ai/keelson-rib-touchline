@@ -351,20 +351,60 @@ def test_skipped_units_carry_the_reason() -> None:
     )
 
 
-def test_a_resolver_fault_is_not_an_empty_division(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def fake(rib, *args):
-        return subprocess.CompletedProcess(args, 1, "", fake.stderr)
+def _record(**memberships: list[dict[str, object]]) -> dict[str, object]:
+    return {
+        "conferences": ["UPPER", "LOWER", "ENDED", "independent", "non_member"],
+        "conference_profiles": {
+            "UPPER": {"level": "d2", "names": ["Upper Conference"]},
+            "LOWER": {"level": "d2", "names": ["Lower Conference"]},
+            "ENDED": {"level": "d2", "names": ["Ended Conference"]},
+        },
+        "memberships": {
+            slug: {"men": windows} for slug, windows in memberships.items()
+        },
+    }
 
-    monkeypatch.setattr(cd, "_resolve", fake)
-    fake.stderr = "no d3 conference has a men member in 2026 (known conferences: A10)"
-    assert cd.resolve_conferences(Path("."), "men", "d3", SEASON) == ([], fake.stderr)
-    fake.stderr = "membership.json: Unexpected token } in JSON at position 12"
+
+def _window(conference: str, start: int, end: int) -> dict[str, object]:
+    return {"conference": conference, "from_season": start, "to_season": end}
+
+
+def test_conferences_resolve_from_the_membership_record() -> None:
+    record = _record(
+        alpha=[_window("UPPER", 2022, 2026)],
+        beta=[_window("ENDED", 2022, 2025), _window("UPPER", 2026, 2026)],
+        gamma=[_window("LOWER", 2022, 2025)],
+    )
+    # ENDED is past its horizon with its one member authored elsewhere: named,
+    # not collected. LOWER is past its horizon too, and gamma is carried.
+    assert cd.resolve_conferences(record, "men", "d2", SEASON) == (
+        ["LOWER", "UPPER"],
+        "skipped (no men 2026 members): ENDED",
+    )
+    assert cd.resolve_programmes(record, "upper", "men", SEASON) == (
+        False,
+        ["alpha", "beta"],
+    )
+    assert cd.resolve_programmes(record, "LOWER", "men", SEASON) == (True, ["gamma"])
+    assert cd.resolve_programmes(record, "ENDED", "men", SEASON) == (True, [])
+    # No d3 profile, no women's window: an answer, not a fault.
+    assert cd.resolve_conferences(record, "men", "d3", SEASON) == (
+        [],
+        "no d3 conference has a men member in 2026",
+    )
+    assert cd.resolve_conferences(record, "women", "d2", SEASON) == (
+        [],
+        "no d2 conference has a women member in 2026",
+    )
+
+
+def test_a_resolver_fault_is_not_an_empty_division() -> None:
+    record = _record(alpha=[_window("UPPER", 2022, 2026)])
+    del record["conference_profiles"]["UPPER"]  # type: ignore[attr-defined]
     with pytest.raises(
         cd.DirectError, match="cannot resolve the d2 men 2026 conferences"
     ):
-        cd.resolve_conferences(Path("."), "men", "d2", SEASON)
+        cd.resolve_conferences(record, "men", "d2", SEASON)
 
 
 def test_replaying_cells_already_landed_leaves_the_manifest_alone(
