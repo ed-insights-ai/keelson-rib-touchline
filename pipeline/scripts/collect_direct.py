@@ -7,8 +7,8 @@ It keeps the cadence's rules exactly, because the parity check compares the
 two pipelines' output:
 
 * one season unit (season, gender, conference) per ``collect-board`` call,
-  every programme membership resolves for it (``bin/resolve-membership.ts``,
-  the same resolver the cadence uses);
+  every programme membership resolves for it (``src.membership``, held to
+  the cadence's ``bin/resolve-membership.ts`` by the membership parity test);
 * a unit whose only diff is the ``collected_at`` stamp is rolled back, not
   committed (``no-change``);
 * a unit that would drop a programme HEAD held (it became a named gap) is
@@ -55,7 +55,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -68,7 +67,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from src import paths
+from src import membership, paths
 from src.config import DEFAULT_CONFIG, load_schools
 from src.recipes import PRESTO
 from src.twins import Folded, settle_home
@@ -207,73 +206,116 @@ class DivisionPlan:
     notes: list[str] = field(default_factory=list)
 
 
-def _resolver(rib: Path) -> list[str]:
-    script = rib / "bin" / "resolve-membership.ts"
-    if not script.is_file():
-        raise DirectError(f"membership resolver not found at {script}")
-    bun = shutil.which("bun")
-    if bun is None:
-        raise DirectError("bun is not on PATH; the membership resolver needs it")
-    return [bun, str(script)]
+def resolve_levels() -> list[str]:
+    """The NCAA levels, one data home each (``src.membership.LEVELS``)."""
+    return list(membership.LEVELS)
 
 
-def _resolve(rib: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [*_resolver(rib), *args],
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=rib,
-    )
+def _advertised(document: dict[str, Any]) -> list[str]:
+    """Every conference the record declares, less the two structural codes."""
+    declared = document.get("conferences")
+    if not isinstance(declared, list):
+        raise DirectError("the membership record declares no conferences list")
+    return [
+        code
+        for code in declared
+        if isinstance(code, str) and code not in membership.STRUCTURAL_CODES
+    ]
 
 
-def resolve_levels(rib: Path) -> list[str]:
-    done = _resolve(rib, "levels")
-    if done.returncode != 0 or not done.stdout.split():
-        raise DirectError(f"cannot read the levels list: {done.stderr.strip()}")
-    return done.stdout.split()
-
-
-#: How bin/resolve-membership.ts says a level has no conference for a gender
-#: (exit 1, by design): "no d3 conference has a men member in 2026 (...)" or
-#: "no d3 conference authors a men membership window (...)".
-_NONE_RESOLVE = re.compile(r"^no (?:d\d )?conference (?:has a|authors a) ")
-
-
-def resolve_conferences(
-    rib: Path, gender: str, level: str, season: int
-) -> tuple[list[str], str]:
-    """The conferences at ``level`` with a ``gender`` member in ``season``,
-    and the resolver's note (an ended conference, or why none resolve)."""
-    done = _resolve(
-        rib, "conferences", gender, "--level", level, "--season", str(season)
-    )
-    note = done.stderr.strip()
-    if done.returncode != 0:
-        # "None resolve" is an answer (d3 before its stanzas exist); anything
-        # else (an unreadable record, a conference with no profile) is a
-        # fault that must not pass for an empty division.
-        if _NONE_RESOLVE.match(note.splitlines()[-1] if note else ""):
-            return [], note
-        raise DirectError(
-            f"cannot resolve the {level} {gender} {season} conferences: "
-            f"{note or f'resolver exited {done.returncode}'}"
-        )
-    return done.stdout.split(), note
+def _windows(document: dict[str, Any], gender: str) -> Iterable[dict[str, Any]]:
+    memberships = document.get("memberships")
+    if not isinstance(memberships, dict):
+        return
+    for genders in memberships.values():
+        windows = genders.get(gender) if isinstance(genders, dict) else None
+        for window in windows if isinstance(windows, list) else []:
+            if isinstance(window, dict) and isinstance(window.get("conference"), str):
+                yield window
 
 
 def resolve_programmes(
-    rib: Path, conference: str, gender: str, season: int
+    document: dict[str, Any], conference: str, gender: str, season: int
 ) -> tuple[bool, list[str]]:
-    done = _resolve(rib, "conference", conference, gender, str(season))
-    line = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
-    flag, _, slugs = line.partition(" ")
-    if done.returncode != 0 or flag not in ("true", "false") or not slugs:
-        raise DirectError(
-            f"membership resolution failed for {conference} {gender} {season}: "
-            f"{done.stderr.strip() or line or 'no output'}"
-        )
-    return flag == "true", [s for s in slugs.split(",") if s]
+    """Whether the season is past the conference's authored horizon (its last
+    members carried forward), and the programmes membership places in it,
+    sorted: ``members_in_effect``, the rule the collector files a season by."""
+    wanted = conference.strip().upper()
+    through = max(
+        (
+            window["to_season"]
+            for window in _windows(document, gender)
+            if window["conference"].upper() == wanted
+            and isinstance(window.get("to_season"), int)
+        ),
+        default=0,
+    )
+    extrapolated = 0 < through < season
+    effective = through if extrapolated else season
+    slugs = sorted(
+        slug
+        for slug in document.get("memberships", {})
+        if isinstance(slug, str)
+        and (
+            membership.conference_in_effect(
+                slug, gender, season, wanted, document=document, effective=effective
+            )
+            or ""
+        ).upper()
+        == wanted
+    )
+    return extrapolated, slugs
+
+
+def resolve_conferences(
+    document: dict[str, Any], gender: str, level: str, season: int
+) -> tuple[list[str], str]:
+    """The conferences at ``level`` with a ``gender`` member in ``season``,
+    sorted, and a note naming each conference the record authors for the
+    gender that has no member that season (an ended conference), or saying
+    that none resolve (d3 before its stanzas existed).
+
+    A conference that authors a window but has no profile is a fault, never
+    an empty division: its level is unknown, and a sweep that dropped it
+    would read as "collected everything"."""
+    advertised = set(_advertised(document))
+    active = sorted(
+        {
+            window["conference"].upper()
+            for window in _windows(document, gender)
+            if window["conference"].upper() in advertised
+        }
+    )
+    profiles = membership.conference_profiles(document)
+    conferences: list[str] = []
+    skipped: list[str] = []
+    for conference in active:
+        profile = profiles.get(conference)
+        if profile is None:
+            raise DirectError(
+                f"cannot resolve the {level} {gender} {season} conferences: "
+                f"conference '{conference}' has no conference_profiles entry "
+                "in the membership record; its level is unknown"
+            )
+        if profile.level != level:
+            continue
+        if resolve_programmes(document, conference, gender, season)[1]:
+            conferences.append(conference)
+        else:
+            skipped.append(conference)
+    notes: list[str] = []
+    if skipped:
+        notes.append(f"skipped (no {gender} {season} members): {' '.join(skipped)}")
+    if not conferences:
+        notes.append(f"no {level} conference has a {gender} member in {season}")
+    return conferences, "\n".join(notes)
+
+
+def load_membership_record() -> dict[str, Any]:
+    try:
+        return membership.load_membership()
+    except (OSError, ValueError) as exc:
+        raise DirectError(f"cannot read the membership record: {exc}") from exc
 
 
 def platforms(config: Path) -> dict[tuple[str, str], str]:
@@ -299,14 +341,14 @@ def route(
 
 def build_plan(
     *,
-    rib: Path,
     config: Path,
     season: int,
     genders: Sequence[str],
     divisions: Sequence[str] | None,
     conferences: Sequence[str] | None,
 ) -> dict[str, Any]:
-    levels = resolve_levels(rib)
+    document = load_membership_record()
+    levels = resolve_levels()
     wanted = list(divisions) if divisions else levels
     unknown = [d for d in wanted if d not in levels]
     if unknown:
@@ -320,17 +362,15 @@ def build_plan(
     for level in wanted:
         division = plan.setdefault(level, DivisionPlan())
         for gender in genders:
-            confs, note = resolve_conferences(rib, gender, level, season)
+            confs, note = resolve_conferences(document, gender, level, season)
             if note:
-                division.notes.append(
-                    f"{gender}: {note.split(' (known conferences')[0]}"
-                )
+                division.notes.append(f"{gender}: {note}")
             for conference in confs:
                 if pinned and conference.upper() not in pinned:
                     continue
                 seen_pins.add(conference.upper())
                 extrapolated, slugs = resolve_programmes(
-                    rib, conference, gender, season
+                    document, conference, gender, season
                 )
                 division.units.append(
                     Unit(
@@ -972,7 +1012,6 @@ def cmd_plan(args: argparse.Namespace) -> int:
         if gender not in ("men", "women"):
             raise DirectError(f"unknown gender {gender}")
     plan = build_plan(
-        rib=paths.package_root(),
         config=Path(args.config),
         season=season,
         genders=genders,
