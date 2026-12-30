@@ -81,9 +81,8 @@ TOUCHLINE_DATA_DIR=../touchline-contracts/samples/d2-soccer bun run build
 TOUCHLINE_NCAA_DIVISION=d1 TOUCHLINE_DATA_DIR=../touchline-contracts/samples/d1-soccer bun run build
 ```
 
-## Published copy
+## Frozen
 
-This folder and `contracts/` are copied to the private
-`ed-insights-ai/touchline-contracts` repo on every merge to main
-(`.github/workflows/publish-contracts.yml`). Readers clone that repo; this one
-stays the source, so re-cut here and never edit the copy.
+Since 2026-12-30 the samples readers use live in
+`ed-insights-ai/touchline-contracts`, and nothing copies this folder there.
+It stays for this repo's own CI until the collector moves out.

@@ -1,5 +1,10 @@
 # Contract fixtures
 
+> **Frozen on 2026-12-30.** `ed-insights-ai/touchline-contracts` now owns the
+> file formats, as JSON Schemas. This folder stays only so this repo's tests
+> and site publish keep working until the collector moves out. Make format
+> changes there, not here.
+
 One sample document per schema this rib publishes across the repo boundary,
 each cut from what the collector actually wrote and trimmed to the fewest
 rows that still exercise every field, every optional, and every enumerated
@@ -21,13 +26,6 @@ only one of the two values the writer emits. Each season schema therefore
 has a women's companion, cut from GAC women 2026 in the D2 home and trimmed
 to a couple of rows; the contract is the union of the fixture and its
 companion (`Contract.companions` in `pipeline/src/contracts.py`).
-
-## Where readers get them
-
-This folder and `samples/` are copied to the private
-`ed-insights-ai/touchline-contracts` repo on every merge to main
-(`.github/workflows/publish-contracts.yml`). The site and the desk read that
-copy; change the fixtures here, never there.
 
 ## The rule
 

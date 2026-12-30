@@ -1,9 +1,9 @@
 # GitHub App setup
 
 One GitHub App replaces personal tokens for the pushes the pipeline makes to
-GitHub: the season files into `d1-soccer` and `d2-soccer` (and `d3-soccer`
-when it exists), and the published contracts and samples into
-`touchline-contracts` (`.github/workflows/publish-contracts.yml`). The site no longer needs it, since it deploys to S3 and
+GitHub: the season files into `d1-soccer`, `d2-soccer` and `d3-soccer`. It
+used to push the contracts and samples into `touchline-contracts` too, but
+that repo owns them since 2026-12-30. The site no longer needs it, since it deploys to S3 and
 CloudFront through the `touchline-publish-site` role. Daniel does this by
 hand, about 10 minutes, after the bootstrap runbook. Its tokens last an hour
 and are minted per job, so nothing expires on a calendar.
